@@ -1332,7 +1332,7 @@ function injectYouTubeFormInsideAdmin() {
 // 1. الحفظ جوه قائمة الدروس الفعلية المربوطة بـ Supabase
    const lessonsKey = "aladham_custom_lessons_v2";
    const allLessons = JSON.parse(localStorage.getItem(lessonsKey) || "{}");
-   const bucketKey = subject || category || "general";
+ const bucketKey = grade === "grade1" ? "grade1" : "grade2";
    const currentList = Array.isArray(allLessons[bucketKey]) ? allLessons[bucketKey] : [];
 
    const mergedMap = new Map(currentList.map((v) => [v.id, v]));
