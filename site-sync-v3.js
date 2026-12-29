@@ -11,6 +11,26 @@
     "aladham_books_v2",
     "aladham_custom_lessons_v2",
     "aladham_site_config_v2",
+    "aladham_students_v2",
+    "aladham_cheating_v2",
+    "aladham_enforcements_v2",
+    "aladham_suggestions_v2",
+    "aladham_forum_v2",
+    "aladham_notifications_v2",
+    "aladham_accumulations_v2",
+    "aladham_video_interactions_v1",
+    "aladham_read_notifs_v2",
+  ]);
+  const sharedWriteKeys = new Set([
+    "aladham_students_v2",
+    "aladham_cheating_v2",
+    "aladham_enforcements_v2",
+    "aladham_suggestions_v2",
+    "aladham_forum_v2",
+    "aladham_notifications_v2",
+    "aladham_accumulations_v2",
+    "aladham_video_interactions_v1",
+    "aladham_read_notifs_v2",
   ]);
   const channel =
     typeof BroadcastChannel === "function"
@@ -167,8 +187,102 @@
     );
   }
 
+  let knownCheatIds = new Set();
+  let cheatToastCooldown = 0;
+  let pdfUrlsCache = readPdfUrls();
+
+  function readPdfUrls() {
+    try {
+      return JSON.parse(nativeGetItem.call(localStorage, "aladham_pdf_urls_v1")) || {};
+    } catch {
+      return {};
+    }
+  }
+
+  function savePdfUrls() {
+    nativeSetItem.call(localStorage, "aladham_pdf_urls_v1", JSON.stringify(pdfUrlsCache));
+  }
+
+  async function openPdfDatabase() {
+    if (!window.indexedDB) return null;
+    return new Promise((resolve, reject) => {
+      const request = window.indexedDB.open("aladham_pdf_library", 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains("pdfs")) {
+          request.result.createObjectStore("pdfs");
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  async function cacheRemotePdf(pdfBlobId, pdfUrl) {
+    if (!pdfBlobId || !pdfUrl) return;
+    try {
+      const db = await openPdfDatabase();
+      if (!db) return;
+      const check = new Promise((resolve) => {
+        const request = db
+          .transaction("pdfs", "readonly")
+          .objectStore("pdfs")
+          .get(pdfBlobId);
+        request.onsuccess = () => resolve(request.result instanceof Blob);
+        request.onerror = () => resolve(false);
+      });
+      if (await check) return;
+      const response = await fetch(pdfUrl, { signal: AbortSignal.timeout(30000) });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const blob = await response.blob();
+      await new Promise((resolve, reject) => {
+        const transaction = db.transaction("pdfs", "readwrite");
+        transaction.objectStore("pdfs").put(blob, pdfBlobId);
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => reject(transaction.error);
+      });
+    } catch (error) {
+      console.error("Could not cache remote PDF:", error.message);
+    }
+  }
+
+  function showCheatNotification(rows) {
+    const latest = Array.isArray(rows) ? rows : [];
+    if (knownCheatIds.size === 0) {
+      for (const row of latest) knownCheatIds.add(row.id);
+      return;
+    }
+    const newRows = latest.filter(
+      (row) => row?.id !== undefined && !knownCheatIds.has(row.id),
+    );
+    for (const row of latest) knownCheatIds.add(row.id);
+    if (newRows.length === 0) return;
+    const now = Date.now();
+    if (now < cheatToastCooldown) return;
+    cheatToastCooldown = now + 2500;
+    const first = newRows[0];
+    const toast = document.createElement("div");
+    toast.setAttribute("role", "alert");
+    toast.style.cssText =
+      "position:fixed;z-index:100001;top:80px;left:20px;max-width:min(380px,calc(100vw - 40px));padding:14px 16px;border:2px solid #ef4444;border-radius:14px;background:#450a0a;color:#fff;font:700 14px/1.7 Cairo,Arial,sans-serif;box-shadow:0 16px 50px #0008";
+    toast.textContent = `تنبيه غش داخل لوحة الأدمن: ${first.studentName || "طالب"} — ${first.examTitle || "امتحان"} — ${first.source || "تم رصد محاولة غش"}`;
+    document.body?.appendChild(toast);
+    setTimeout(() => toast.remove(), 9000);
+    try {
+      if ("Notification" in window && Notification.permission === "granted") {
+        new Notification("تنبيه غش جديد", {
+          body: `${first.studentName || "طالب"} رصد غش في ${first.examTitle || "امتحان"}`,
+          tag: `cheat-${first.id}`,
+        });
+      }
+    } catch {
+      console.error("Could not display browser cheat notification.");
+    }
+  }
+
   function applyRows(rows) {
     const nextValues = new Map();
+    let cheatingRows = null;
+    let booksRows = null;
     for (const row of rows) {
       if (!contentKeys.has(row.storage_key)) continue;
       if (pendingWrites.has(row.storage_key)) continue;
@@ -178,8 +292,20 @@
         nativeSetItem.call(localStorage, row.storage_key, serialized);
         notifyApp(row.storage_key);
       }
+      if (row.storage_key === "aladham_cheating_v2") cheatingRows = row.value;
+      if (row.storage_key === "aladham_books_v2") booksRows = row.value;
     }
     lastRemoteValues = nextValues;
+    if (cheatingRows) showCheatNotification(cheatingRows);
+    if (Array.isArray(booksRows)) {
+      for (const book of booksRows) {
+        if (book?.pdfBlobId && book?.pdfUrl) {
+          pdfUrlsCache[book.pdfBlobId] = book.pdfUrl;
+          cacheRemotePdf(book.pdfBlobId, book.pdfUrl);
+        }
+      }
+      savePdfUrls();
+    }
   }
 
   function loadRemote() {
@@ -207,27 +333,44 @@
   }
 
   async function writeRows(rows) {
-    const currentSession = await validSession();
     if (rows.length === 0) return;
-    if (!currentSession) throw new Error("Admin session is not available");
-    const response = await fetch(
-      `${projectUrl}/rest/v1/site_content?on_conflict=storage_key`,
-      {
-        method: "POST",
-        headers: {
-          apikey: publishableKey,
-          Authorization: `Bearer ${currentSession.access_token}`,
-          "Content-Type": "application/json",
-          Prefer: "resolution=merge-duplicates,return=minimal",
-        },
-        body: JSON.stringify(rows),
-        signal: AbortSignal.timeout(10000),
-      },
-    );
-    await responseJson(response);
-    for (const row of rows) {
-      lastRemoteValues.set(row.storage_key, JSON.stringify(row.value));
+    let currentSession = null;
+    try {
+      currentSession = await validSession();
+    } catch {
+      currentSession = null;
     }
+    const sharedRows = rows.filter((row) => sharedWriteKeys.has(row.storage_key));
+    const adminRows = rows.filter((row) => !sharedWriteKeys.has(row.storage_key));
+    const writeGroup = async (group, requireAdmin) => {
+      if (group.length === 0) return;
+      if (requireAdmin && !currentSession) {
+        throw new Error("Admin session is not available");
+      }
+      const headers = {
+        apikey: publishableKey,
+        "Content-Type": "application/json",
+        Prefer: "resolution=merge-duplicates,return=minimal",
+      };
+      if (requireAdmin) {
+        headers.Authorization = `Bearer ${currentSession.access_token}`;
+      }
+      const response = await fetch(
+        `${projectUrl}/rest/v1/site_content?on_conflict=storage_key`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify(group),
+          signal: AbortSignal.timeout(10000),
+        },
+      );
+      await responseJson(response);
+      for (const row of group) {
+        lastRemoteValues.set(row.storage_key, JSON.stringify(row.value));
+      }
+    };
+    await writeGroup(sharedRows, false);
+    await writeGroup(adminRows, true);
     clearError();
   }
 
@@ -269,6 +412,93 @@
     );
     await responseJson(response);
     return `${projectUrl}/storage/v1/object/public/site-videos/${encodedPath}`;
+  }
+
+  async function uploadPdf(file, pdfBlobId) {
+    if (file.size > 25 * 1024 * 1024) {
+      throw new Error("PDF files must be 25 MB or smaller");
+    }
+    if (
+      file.type !== "application/pdf" &&
+      !file.name.toLowerCase().endsWith(".pdf")
+    ) {
+      throw new Error("Choose a PDF file");
+    }
+    const currentSession = await validSession();
+    if (!currentSession) throw new Error("Admin session is not available");
+    const safeId =
+      String(pdfBlobId || crypto.randomUUID()).replace(/[^a-zA-Z0-9_-]/g, "") ||
+      crypto.randomUUID();
+    const objectPath = `pdfs/${safeId}.pdf`;
+    const encodedPath = objectPath
+      .split("/")
+      .map(encodeURIComponent)
+      .join("/");
+    const response = await fetch(
+      `${projectUrl}/storage/v1/object/site-pdfs/${encodedPath}`,
+      {
+        method: "POST",
+        headers: {
+          apikey: publishableKey,
+          Authorization: `Bearer ${currentSession.access_token}`,
+          "Content-Type": "application/pdf",
+        },
+        body: file,
+        signal: AbortSignal.timeout(180000),
+      },
+    );
+    await responseJson(response);
+    return `${projectUrl}/storage/v1/object/public/site-pdfs/${encodedPath}`;
+  }
+
+  function attachPdfUploadSync() {
+    if (!window.IDBObjectStore?.prototype?.put) return;
+    const prototype = window.IDBObjectStore.prototype;
+    if (prototype.put.__aladhamSyncPatched) return;
+    const nativePut = prototype.put;
+    prototype.put = function (value, key) {
+      const request = nativePut.call(this, value, key);
+      if (
+        this.name === "pdfs" &&
+        value instanceof Blob &&
+        value.type === "application/pdf" &&
+        isAdminAuthenticated()
+      ) {
+        uploadPdf(value, key)
+          .then((pdfUrl) => {
+            pdfUrlsCache[String(key)] = pdfUrl;
+            savePdfUrls();
+            const raw = nativeGetItem.call(localStorage, "aladham_books_v2");
+            if (!raw) return;
+            const books = JSON.parse(raw);
+            if (!Array.isArray(books)) return;
+            let changed = false;
+            for (const book of books) {
+              if (String(book.pdfBlobId) === String(key)) {
+                book.pdfUrl = pdfUrl;
+                changed = true;
+              }
+            }
+            if (changed) {
+              nativeSetItem.call(
+                localStorage,
+                "aladham_books_v2",
+                JSON.stringify(books),
+              );
+              queueWrite("aladham_books_v2", JSON.stringify(books));
+              notifyApp("aladham_books_v2");
+            }
+          })
+          .catch((error) => {
+            reportError(
+              "تعذّر رفع ملف PDF إلى Supabase. سيعمل الملف على هذا الجهاز فقط.",
+            );
+            console.error("Supabase PDF upload failed:", error.message);
+          });
+      }
+      return request;
+    };
+    prototype.put.__aladhamSyncPatched = true;
   }
 
   function attachVideoUploaders() {
@@ -357,7 +587,7 @@
   }
 
   function queueWrite(key, rawValue) {
-    if (!contentKeys.has(key) || !session) return;
+    if (!contentKeys.has(key)) return;
     try {
       pendingWrites.set(key, JSON.parse(rawValue));
     } catch {
@@ -623,6 +853,10 @@
       childList: true,
       subtree: true,
     });
+  }
+  attachPdfUploadSync();
+  if ("Notification" in window && Notification.permission === "default") {
+    Notification.requestPermission().catch(() => {});
   }
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", showRecoveryDialog, { once: true });
