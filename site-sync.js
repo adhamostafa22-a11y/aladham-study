@@ -417,6 +417,86 @@
     return backdrop;
   }
 
+  function showRecoveryDialog() {
+    const hash = window.location.hash;
+    if (!hash) return;
+    const parameters = new URLSearchParams(hash.slice(1));
+    const type = parameters.get("type");
+    const accessToken = parameters.get("access_token");
+    if (!accessToken || !["invite", "recovery"].includes(type)) return;
+
+    const backdrop = document.createElement("div");
+    backdrop.id = "aladham-password-recovery";
+    backdrop.style.cssText =
+      "position:fixed;inset:0;z-index:100001;display:grid;place-items:center;padding:20px;background:#020617dd;backdrop-filter:blur(8px);font-family:Cairo,Arial,sans-serif";
+    backdrop.innerHTML = `
+      <form style="box-sizing:border-box;width:min(420px,100%);padding:24px;border:1px solid #475569;border-radius:20px;background:#0f172a;color:#fff;box-shadow:0 20px 60px #0008" dir="rtl">
+        <h2 style="margin:0 0 8px;font-size:20px">تعيين كلمة مرور الأدمن</h2>
+        <p style="margin:0 0 18px;color:#cbd5e1;font-size:14px">اختر كلمة مرور جديدة لحساب Supabase.</p>
+        <label style="display:block;margin:12px 0 6px;font-size:13px">كلمة المرور الجديدة</label>
+        <input name="password" type="password" autocomplete="new-password" minlength="8" required style="box-sizing:border-box;width:100%;padding:11px;border:1px solid #64748b;border-radius:10px;background:#1e293b;color:#fff">
+        <label style="display:block;margin:12px 0 6px;font-size:13px">تأكيد كلمة المرور</label>
+        <input name="confirm" type="password" autocomplete="new-password" minlength="8" required style="box-sizing:border-box;width:100%;padding:11px;border:1px solid #64748b;border-radius:10px;background:#1e293b;color:#fff">
+        <p data-error role="alert" style="min-height:20px;margin:10px 0;color:#fca5a5;font-size:13px"></p>
+        <button type="submit" style="width:100%;padding:11px;border:0;border-radius:10px;background:#f59e0b;color:#111827;font-weight:700;cursor:pointer">حفظ كلمة المرور</button>
+      </form>`;
+    document.body.appendChild(backdrop);
+    const form = backdrop.querySelector("form");
+    const errorBox = backdrop.querySelector("[data-error]");
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const values = new FormData(form);
+      const password = String(values.get("password"));
+      if (password !== String(values.get("confirm"))) {
+        errorBox.textContent = "كلمتا المرور غير متطابقتين.";
+        return;
+      }
+      const submit = form.querySelector('button[type="submit"]');
+      submit.disabled = true;
+      submit.textContent = "جارٍ الحفظ...";
+      try {
+        const response = await fetch(`${projectUrl}/auth/v1/user`, {
+          method: "PUT",
+          headers: {
+            apikey: publishableKey,
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ password }),
+          signal: AbortSignal.timeout(10000),
+        });
+        await responseJson(response);
+        window.history.replaceState(
+          null,
+          document.title,
+          `${window.location.pathname}${window.location.search}`,
+        );
+        form.remove();
+        const success = document.createElement("p");
+        success.textContent =
+          "تم حفظ كلمة المرور. أغلق هذه النافذة ثم سجّل الدخول من زر لوحة الأدمن.";
+        success.style.cssText = "margin:0;color:#d1fae5;font:600 15px/1.8 Cairo,Arial,sans-serif";
+        backdrop.appendChild(success);
+        const close = document.createElement("button");
+        close.type = "button";
+        close.textContent = "إغلاق";
+        close.style.cssText =
+          "margin-top:16px;padding:10px 18px;border:0;border-radius:10px;background:#334155;color:#fff;cursor:pointer";
+        close.addEventListener("click", () => backdrop.remove());
+        backdrop.appendChild(close);
+      } catch (error) {
+        errorBox.textContent =
+          "الرابط منتهي أو غير صالح. اطلب رسالة دعوة أو استعادة جديدة.";
+        console.error("Supabase password update failed:", error.message);
+      } finally {
+        if (submit.isConnected) {
+          submit.disabled = false;
+          submit.textContent = "حفظ كلمة المرور";
+        }
+      }
+    });
+  }
+
   async function signInAndOpen(button) {
     if (document.getElementById("aladham-admin-login")) return;
     const dialog = createLoginDialog();
@@ -516,6 +596,11 @@
       childList: true,
       subtree: true,
     });
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", showRecoveryDialog, { once: true });
+  } else {
+    showRecoveryDialog();
   }
   if (isAdminAuthenticated()) addLogoutButton();
   const ready = loadRemote();
