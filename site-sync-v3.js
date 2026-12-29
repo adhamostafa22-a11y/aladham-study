@@ -11,26 +11,12 @@
     "aladham_books_v2",
     "aladham_custom_lessons_v2",
     "aladham_site_config_v2",
-    "aladham_students_v2",
-    "aladham_cheating_v2",
-    "aladham_enforcements_v2",
     "aladham_suggestions_v2",
     "aladham_forum_v2",
-    "aladham_notifications_v2",
-    "aladham_accumulations_v2",
-    "aladham_video_interactions_v1",
-    "aladham_read_notifs_v2",
   ]);
   const sharedWriteKeys = new Set([
-    "aladham_students_v2",
-    "aladham_cheating_v2",
-    "aladham_enforcements_v2",
-    "aladham_suggestions_v2",
     "aladham_forum_v2",
-    "aladham_notifications_v2",
-    "aladham_accumulations_v2",
-    "aladham_video_interactions_v1",
-    "aladham_read_notifs_v2",
+    "aladham_suggestions_v2",
   ]);
   const channel =
     typeof BroadcastChannel === "function"
@@ -187,8 +173,9 @@
     );
   }
 
-  let knownCheatIds = new Set();
-  let cheatToastCooldown = 0;
+  const knownEventIds = new Set();
+  let eventPollInFlight = false;
+  let initialEventLoad = true;
   let pdfUrlsCache = readPdfUrls();
 
   function readPdfUrls() {
@@ -245,43 +232,199 @@
     }
   }
 
-  function showCheatNotification(rows) {
-    const latest = Array.isArray(rows) ? rows : [];
-    if (knownCheatIds.size === 0) {
-      for (const row of latest) knownCheatIds.add(row.id);
-      return;
-    }
-    const newRows = latest.filter(
-      (row) => row?.id !== undefined && !knownCheatIds.has(row.id),
-    );
-    for (const row of latest) knownCheatIds.add(row.id);
-    if (newRows.length === 0) return;
-    const now = Date.now();
-    if (now < cheatToastCooldown) return;
-    cheatToastCooldown = now + 2500;
-    const first = newRows[0];
+  function showAdminEvent(event) {
     const toast = document.createElement("div");
     toast.setAttribute("role", "alert");
     toast.style.cssText =
       "position:fixed;z-index:100001;top:80px;left:20px;max-width:min(380px,calc(100vw - 40px));padding:14px 16px;border:2px solid #ef4444;border-radius:14px;background:#450a0a;color:#fff;font:700 14px/1.7 Cairo,Arial,sans-serif;box-shadow:0 16px 50px #0008";
-    toast.textContent = `تنبيه غش داخل لوحة الأدمن: ${first.studentName || "طالب"} — ${first.examTitle || "امتحان"} — ${first.source || "تم رصد محاولة غش"}`;
+    if (event.event_type === "student_registered") {
+      toast.textContent = `تسجيل طالب جديد: ${event.payload?.name || "طالب"} (${event.payload?.email || ""})`;
+      toast.style.borderColor = "#22c55e";
+      toast.style.background = "#052e16";
+    } else if (event.event_type === "qr_scanned") {
+      toast.textContent = `تم فتح QR أثناء الامتحان: ${event.payload?.studentEmail || "طالب"} — ${event.payload?.examTitle || "امتحان"} — السؤال ${event.payload?.question || ""}`;
+      toast.style.borderColor = "#f59e0b";
+      toast.style.background = "#451a03";
+    } else {
+      toast.textContent = `تنبيه غش: ${event.payload?.studentName || "طالب"} — ${event.payload?.examTitle || "امتحان"} — ${event.payload?.source || ""}`;
+    }
     document.body?.appendChild(toast);
     setTimeout(() => toast.remove(), 9000);
     try {
       if ("Notification" in window && Notification.permission === "granted") {
-        new Notification("تنبيه غش جديد", {
-          body: `${first.studentName || "طالب"} رصد غش في ${first.examTitle || "امتحان"}`,
-          tag: `cheat-${first.id}`,
-        });
+        new Notification(
+          event.event_type === "student_registered"
+            ? "تسجيل طالب جديد"
+            : event.event_type === "qr_scanned"
+              ? "تم فتح QR"
+              : "تنبيه غش جديد",
+          {
+            body:
+              event.event_type === "student_registered"
+                ? `${event.payload?.name || "طالب"} (${event.payload?.email || ""})`
+                : event.event_type === "qr_scanned"
+                  ? `${event.payload?.studentEmail || "طالب"} فتح QR في ${event.payload?.examTitle || "امتحان"}`
+                  : `${event.payload?.studentName || "طالب"} رصد غش في ${event.payload?.examTitle || "امتحان"}`,
+            tag: `admin-event-${event.id}`,
+          },
+        );
       }
     } catch {
-      console.error("Could not display browser cheat notification.");
+      console.error("Could not display admin activity notification.");
+    }
+  }
+
+  function mergeAdminEvents(events) {
+    let cheating = null;
+    let students = null;
+    for (const event of events) {
+      if (!event?.id || knownEventIds.has(event.id)) continue;
+      knownEventIds.add(event.id);
+      if (event.event_type === "cheat_detected") {
+        cheating ||= JSON.parse(
+          nativeGetItem.call(localStorage, "aladham_cheating_v2") || "[]",
+        );
+        if (!cheating.some((row) => String(row.id) === String(event.payload.id))) {
+          cheating.unshift(event.payload);
+        }
+      } else if (event.event_type === "qr_scanned") {
+        cheating ||= JSON.parse(
+          nativeGetItem.call(localStorage, "aladham_cheating_v2") || "[]",
+        );
+        if (!cheating.some((row) => String(row.id) === String(event.id))) {
+          cheating.unshift({
+            id: event.id,
+            studentEmail: event.payload.studentEmail,
+            studentName: event.payload.studentName,
+            examTitle: event.payload.examTitle,
+            source: `فتح QR السؤال ${event.payload.question || ""}`,
+            timestamp: event.created_at,
+            eventType: "qr_scanned",
+          });
+        }
+      } else if (event.event_type === "student_registered") {
+        students ||= JSON.parse(
+          nativeGetItem.call(localStorage, "aladham_students_v2") || "{}",
+        );
+        const key = String(event.payload.email || "").toLowerCase();
+        if (key && !students[key]) students[key] = event.payload;
+      }
+      if (!initialEventLoad) showAdminEvent(event);
+    }
+    if (cheating) {
+      nativeSetItem.call(localStorage, "aladham_cheating_v2", JSON.stringify(cheating));
+      notifyApp("aladham_cheating_v2");
+    }
+    if (students) {
+      nativeSetItem.call(localStorage, "aladham_students_v2", JSON.stringify(students));
+      notifyApp("aladham_students_v2");
+    }
+    initialEventLoad = false;
+  }
+
+  async function pollAdminEvents() {
+    if (eventPollInFlight) return;
+    eventPollInFlight = true;
+    try {
+      if (!(await validSession())) return;
+      const response = await fetch(
+        `${projectUrl}/rest/v1/site_admin_events?select=id,event_type,payload,created_at&order=created_at.desc&limit=100`,
+        {
+          headers: {
+            apikey: publishableKey,
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          cache: "no-store",
+          signal: AbortSignal.timeout(10000),
+        },
+      );
+      mergeAdminEvents(await responseJson(response));
+    } catch (error) {
+      console.error("Admin event polling failed:", error.message);
+    } finally {
+      eventPollInFlight = false;
+    }
+  }
+
+  async function writeAdminEvent(eventType, payload) {
+    try {
+      const response = await fetch(`${projectUrl}/rest/v1/site_admin_events`, {
+        method: "POST",
+        headers: {
+          apikey: publishableKey,
+          "Content-Type": "application/json",
+          Prefer: "return=minimal",
+        },
+        body: JSON.stringify({
+          id: crypto.randomUUID(),
+          event_type: eventType,
+          payload,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      await responseJson(response);
+    } catch (error) {
+      console.error("Could not send admin activity event:", error.message);
+      reportError("تعذّر إرسال تنبيه النشاط إلى لوحة الأدمن.");
+    }
+  }
+
+  function reportQrOpen() {
+    const parameters = new URLSearchParams(window.location.search);
+    if (parameters.get("scan") !== "1") return;
+    const payload = {
+      studentEmail: String(parameters.get("e") || "").slice(0, 254),
+      studentName: String(parameters.get("n") || "طالب").slice(0, 120),
+      examTitle: String(parameters.get("exam") || "").slice(0, 200),
+      question: Number(parameters.get("q") || 0),
+      scannedAt: new Date().toISOString(),
+    };
+    window.history.replaceState(
+      null,
+      document.title,
+      `${window.location.pathname}${window.location.hash}`,
+    );
+    writeAdminEvent("qr_scanned", payload);
+  }
+
+  function captureAdminEvents(key, rawValue, previousValue) {
+    if (key !== "aladham_students_v2" && key !== "aladham_cheating_v2") return;
+    try {
+      const next = JSON.parse(rawValue);
+      const previous = previousValue ? JSON.parse(previousValue) : key === "aladham_students_v2" ? {} : [];
+      if (key === "aladham_students_v2") {
+        for (const [email, student] of Object.entries(next)) {
+          if (previous[email]) continue;
+          const payload = {
+            email: String(student.email || email).slice(0, 254),
+            name: String(student.name || "طالب").slice(0, 120),
+            grade: String(student.grade || "").slice(0, 40),
+            createdAt: student.createdAt || new Date().toISOString(),
+          };
+          writeAdminEvent("student_registered", payload);
+        }
+      } else {
+        const existingIds = new Set(previous.map((row) => String(row.id)));
+        for (const incident of next) {
+          if (existingIds.has(String(incident.id))) continue;
+          writeAdminEvent("cheat_detected", {
+            id: String(incident.id),
+            studentEmail: String(incident.studentEmail || "").slice(0, 254),
+            studentName: String(incident.studentName || "طالب").slice(0, 120),
+            examTitle: String(incident.examTitle || "").slice(0, 200),
+            source: String(incident.source || "").slice(0, 120),
+            attemptNumber: Number(incident.attemptNumber || 1),
+            timestamp: incident.timestamp,
+          });
+        }
+      }
+    } catch (error) {
+      console.error("Could not create admin activity event:", error.message);
     }
   }
 
   function applyRows(rows) {
     const nextValues = new Map();
-    let cheatingRows = null;
     let booksRows = null;
     for (const row of rows) {
       if (!contentKeys.has(row.storage_key)) continue;
@@ -292,11 +435,19 @@
         nativeSetItem.call(localStorage, row.storage_key, serialized);
         notifyApp(row.storage_key);
       }
-      if (row.storage_key === "aladham_cheating_v2") cheatingRows = row.value;
       if (row.storage_key === "aladham_books_v2") booksRows = row.value;
+      if (row.storage_key === "aladham_custom_lessons_v2") {
+        const lessonLists = Object.values(row.value || {}).filter(Array.isArray);
+        for (const lesson of lessonLists.flat()) {
+          if (lesson?.summaryBlobId && lesson?.summaryUrl) {
+            pdfUrlsCache[String(lesson.summaryBlobId)] = lesson.summaryUrl;
+            cacheRemotePdf(lesson.summaryBlobId, lesson.summaryUrl);
+          }
+        }
+        savePdfUrls();
+      }
     }
     lastRemoteValues = nextValues;
-    if (cheatingRows) showCheatNotification(cheatingRows);
     if (Array.isArray(booksRows)) {
       for (const book of booksRows) {
         if (book?.pdfBlobId && book?.pdfUrl) {
@@ -469,24 +620,56 @@
             pdfUrlsCache[String(key)] = pdfUrl;
             savePdfUrls();
             const raw = nativeGetItem.call(localStorage, "aladham_books_v2");
-            if (!raw) return;
-            const books = JSON.parse(raw);
-            if (!Array.isArray(books)) return;
-            let changed = false;
-            for (const book of books) {
-              if (String(book.pdfBlobId) === String(key)) {
-                book.pdfUrl = pdfUrl;
-                changed = true;
+            if (raw) {
+              const books = JSON.parse(raw);
+              if (Array.isArray(books)) {
+                let changed = false;
+                for (const book of books) {
+                  if (String(book.pdfBlobId || book.id) === String(key)) {
+                    book.pdfBlobId = String(key);
+                    book.pdfUrl = pdfUrl;
+                    changed = true;
+                  }
+                }
+                if (changed) {
+                  nativeSetItem.call(
+                    localStorage,
+                    "aladham_books_v2",
+                    JSON.stringify(books),
+                  );
+                  queueWrite("aladham_books_v2", JSON.stringify(books));
+                  notifyApp("aladham_books_v2");
+                }
               }
             }
-            if (changed) {
-              nativeSetItem.call(
-                localStorage,
-                "aladham_books_v2",
-                JSON.stringify(books),
-              );
-              queueWrite("aladham_books_v2", JSON.stringify(books));
-              notifyApp("aladham_books_v2");
+            const lessonsRaw = nativeGetItem.call(
+              localStorage,
+              "aladham_custom_lessons_v2",
+            );
+            if (lessonsRaw) {
+              const lessonLists = JSON.parse(lessonsRaw);
+              let lessonsChanged = false;
+              for (const lessons of Object.values(lessonLists || {})) {
+                if (!Array.isArray(lessons)) continue;
+                for (const lesson of lessons) {
+                  if (String(lesson.summaryBlobId) === String(key)) {
+                    lesson.summaryUrl = pdfUrl;
+                    lessonsChanged = true;
+                  }
+                }
+              }
+              if (lessonsChanged) {
+                nativeSetItem.call(
+                  localStorage,
+                  "aladham_custom_lessons_v2",
+                  JSON.stringify(lessonLists),
+                );
+                queueWrite(
+                  "aladham_custom_lessons_v2",
+                  JSON.stringify(lessonLists),
+                );
+                notifyApp("aladham_custom_lessons_v2");
+              }
             }
           })
           .catch((error) => {
@@ -599,8 +782,49 @@
   }
 
   Storage.prototype.setItem = function (key, value) {
-    nativeSetItem.call(this, key, value);
-    if (this === localStorage) queueWrite(String(key), String(value));
+    const stringKey = String(key);
+    let nextValue = String(value);
+    const previousValue =
+      this === localStorage ? nativeGetItem.call(this, stringKey) : null;
+    if (this === localStorage && stringKey === "aladham_books_v2") {
+      try {
+        const books = JSON.parse(nextValue);
+        if (Array.isArray(books)) {
+          for (const book of books) {
+            const pdfBlobId = String(book?.pdfBlobId || book?.id || "");
+            if (pdfBlobId && pdfUrlsCache[pdfBlobId]) {
+              book.pdfBlobId = pdfBlobId;
+              book.pdfUrl = pdfUrlsCache[pdfBlobId];
+            }
+          }
+          nextValue = JSON.stringify(books);
+        }
+      } catch {
+        reportError("تعذّر تجهيز قائمة ملفات PDF للمزامنة.");
+      }
+    }
+    if (this === localStorage && stringKey === "aladham_custom_lessons_v2") {
+      try {
+        const lessonLists = JSON.parse(nextValue);
+        for (const lessons of Object.values(lessonLists || {})) {
+          if (!Array.isArray(lessons)) continue;
+          for (const lesson of lessons) {
+            const pdfBlobId = String(lesson?.summaryBlobId || "");
+            if (pdfBlobId && pdfUrlsCache[pdfBlobId]) {
+              lesson.summaryUrl = pdfUrlsCache[pdfBlobId];
+            }
+          }
+        }
+        nextValue = JSON.stringify(lessonLists);
+      } catch {
+        reportError("تعذّر تجهيز ملفات ملخصات الفيديو للمزامنة.");
+      }
+    }
+    nativeSetItem.call(this, stringKey, nextValue);
+    if (this === localStorage) {
+      queueWrite(stringKey, nextValue);
+      captureAdminEvents(stringKey, nextValue, previousValue);
+    }
   };
 
   async function seedMissingRows() {
@@ -782,6 +1006,7 @@
         if (!(await loadRemote())) {
           throw new Error("Supabase content could not be loaded");
         }
+        await pollAdminEvents();
         dialog.remove();
         button.click();
       } catch (error) {
@@ -855,19 +1080,19 @@
     });
   }
   attachPdfUploadSync();
-  if ("Notification" in window && Notification.permission === "default") {
-    Notification.requestPermission().catch(() => {});
-  }
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", showRecoveryDialog, { once: true });
   } else {
     showRecoveryDialog();
   }
+  reportQrOpen();
   if (isAdminAuthenticated()) addLogoutButton();
   const ready = loadRemote();
   setInterval(() => {
-    if (!document.hidden) loadRemote();
-  }, 10000);
+    if (document.hidden) return;
+    loadRemote();
+    pollAdminEvents();
+  }, 8000);
 
   window.aladhamSync = {
     ready,
