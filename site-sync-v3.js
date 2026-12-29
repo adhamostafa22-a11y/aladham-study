@@ -1210,4 +1210,158 @@ async function fetchTeacherYouTubeVideos(channelUrlOrId, meta = {}) {
 
 // إتاحة الدالة للموقع كله
 window.fetchTeacherYouTubeVideos = fetchTeacherYouTubeVideos;
+/**
+ * حقن فورم سحب فيديوهات يوتيوب مباشرة جوه تاج الأدمن (من غير زرار عائم)
+ */
+function injectYouTubeFormInsideAdmin() {
+  // لو الفورم موجود بالفعل جوه الصفحة، متكرروش
+  if (document.getElementById("yt-admin-inline-card")) return;
+
+  // بنلقط فورم إضافة الدرس جوه تاج الأدمن عن طريق خانة رابط الفيديو اللي عندك
+  const adminVideoInput = document.querySelector('input[placeholder*="YouTube / Vimeo / Drive"]');
+  if (!adminVideoInput) return; // لو تاج الأدمن مش مفتوح دلوقتي، اخرج
+
+  // بنطلع للأب (الفورم أو الكارت اللي شايل خانات الأدمن) عشان نحط الفورم الجديد تحته مباشرةً
+  const hostContainer = adminVideoInput.closest("form") || adminVideoInput.parentElement?.parentElement;
+  if (!hostContainer) return;
+
+  // إنشاء كارت الفورم المدمج بنفس ستايل الموقع
+  const card = document.createElement("div");
+  card.id = "yt-admin-inline-card";
+  card.dir = "rtl";
+  card.style.cssText = `
+    margin-top: 16px;
+    padding: 16px;
+    border-radius: 16px;
+    background: #0f172a;
+    border: 1px solid #334155;
+    color: #f8fafc;
+    font-family: inherit;
+  `;
+
+  card.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+      <h4 style="margin:0;font-size:15px;font-weight:bold;color:#f8fafc;">📥 سحب فيديوهات من قناة المدرس / Playlist</h4>
+      <span style="font-size:11px;color:#94a3b8;background:#1e293b;padding:3px 8px;border-radius:999px;">أدوات الأدمن</span>
+    </div>
+
+    <label style="display:block;font-size:12px;margin-bottom:4px;color:#cbd5e1;">رابط القناة (Channel UC...) أو قائمة التشغيل (Playlist)</label>
+    <input id="yt-inline-url" type="url" dir="ltr" placeholder="https://www.youtube.com/playlist?list=..."
+      style="width:100%;box-sizing:border-box;padding:10px;border-radius:10px;border:1px solid #334155;background:#1e293b;color:#fff;margin-bottom:10px;font-size:13px;" />
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
+      <div>
+        <label style="display:block;font-size:12px;margin-bottom:4px;color:#cbd5e1;">الصف</label>
+        <select id="yt-inline-grade" style="width:100%;padding:8px;border-radius:10px;border:1px solid #334155;background:#1e293b;color:#fff;font-size:13px;">
+          <option value="all">كل الصفوف (عام)</option>
+          <option value="grade1">الصف الأول الثانوي</option>
+          <option value="grade2" selected>الصف الثاني الثانوي (بكالوريا)</option>
+        </select>
+      </div>
+      <div>
+        <label style="display:block;font-size:12px;margin-bottom:4px;color:#cbd5e1;">المسار</label>
+        <select id="yt-inline-track" style="width:100%;padding:8px;border-radius:10px;border:1px solid #334155;background:#1e293b;color:#fff;font-size:13px;">
+          <option value="all">كل المسارات</option>
+          <option value="track_med">مسار الطب وعلوم الحياة</option>
+          <option value="track_eng">مسار الهندسة وعلوم الحاسب</option>
+          <option value="track_bus">مسار إدارة الأعمال</option>
+          <option value="track_art">مسار الآداب والفنون</option>
+        </select>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
+      <div>
+        <label style="display:block;font-size:12px;margin-bottom:4px;color:#cbd5e1;">المادة</label>
+        <input id="yt-inline-subject" type="text" placeholder="مثال: الفيزياء / العربي"
+          style="width:100%;box-sizing:border-box;padding:8px;border-radius:10px;border:1px solid #334155;background:#1e293b;color:#fff;font-size:13px;" />
+      </div>
+      <div>
+        <label style="display:block;font-size:12px;margin-bottom:4px;color:#cbd5e1;">اسم المدرس (اختياري)</label>
+        <input id="yt-inline-teacher" type="text" placeholder="اسم المدرس"
+          style="width:100%;box-sizing:border-box;padding:8px;border-radius:10px;border:1px solid #334155;background:#1e293b;color:#fff;font-size:13px;" />
+      </div>
+    </div>
+
+    <div style="margin-bottom:12px;">
+      <label style="display:block;font-size:12px;margin-bottom:4px;color:#cbd5e1;">نوع المحتوى</label>
+      <select id="yt-inline-category" style="width:100%;padding:8px;border-radius:10px;border:1px solid #334155;background:#1e293b;color:#fff;font-size:13px;">
+        <option value="lesson">درس / محاضرة</option>
+        <option value="motivational">تحفيزي (يظهر لجميع الطلاب)</option>
+        <option value="revision">مراجعة</option>
+      </select>
+    </div>
+
+    <button id="yt-inline-fetch-btn" type="button"
+      style="width:100%;padding:10px;border-radius:10px;border:none;background:#2563eb;color:#fff;font-weight:bold;cursor:pointer;font-size:14px;">
+      جلب وحفظ الفيديوهات الآن
+    </button>
+
+    <div id="yt-inline-status" style="margin-top:10px;font-size:12px;color:#93c5fd;"></div>
+    <div id="yt-inline-results" style="margin-top:10px;max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;"></div>
+  `;
+
+  // إضافة الكارت مباشرة بعد فورم الأدمن الحالي
+  hostContainer.insertAdjacentElement("afterend", card);
+
+  // ربط زرار الجلب بالدالة اللي عملناها
+  card.querySelector("#yt-inline-fetch-btn").onclick = async () => {
+    const status = card.querySelector("#yt-inline-status");
+    const results = card.querySelector("#yt-inline-results");
+    const url = card.querySelector("#yt-inline-url").value.trim();
+    const grade = card.querySelector("#yt-inline-grade").value;
+    const track = card.querySelector("#yt-inline-track").value;
+    const subject = card.querySelector("#yt-inline-subject").value.trim();
+    const teacher = card.querySelector("#yt-inline-teacher").value.trim();
+    const category = card.querySelector("#yt-inline-category").value;
+
+    status.style.color = "#93c5fd";
+    status.textContent = "جاري سحب الفيديوهات من يوتيوب...";
+    results.innerHTML = "";
+
+    try {
+      const videos = await window.fetchTeacherYouTubeVideos(url, {
+        grade,
+        track,
+        subject,
+        teacher,
+        category,
+        isGeneral: grade === "all" || category === "motivational",
+      });
+
+      const key = "aladham_yt_imported_videos_v1";
+      const existing = JSON.parse(localStorage.getItem(key) || "[]");
+      const mergedMap = new Map(existing.map((v) => [v.id, v]));
+      videos.forEach((v) => mergedMap.set(v.id, v));
+      localStorage.setItem(key, JSON.stringify(Array.from(mergedMap.values())));
+
+      status.style.color = "#4ade80";
+      status.textContent = `تم سحب وحفظ ${videos.length} فيديو بنجاح!`;
+
+      results.innerHTML = videos
+        .map(
+          (v) => `
+          <div style="display:flex;gap:8px;align-items:center;background:#1e293b;padding:8px;border-radius:10px;">
+            <img src="${v.thumbnail}" alt="" style="width:64px;height:40px;object-fit:cover;border-radius:6px;" />
+            <div style="flex:1;min-width:0;">
+              <div style="font-size:12px;font-weight:bold;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${v.title}</div>
+              <a href="${v.url}" target="_blank" rel="noopener" style="font-size:11px;color:#60a5fa;text-decoration:none;">فتح الفيديو ↗</a>
+            </div>
+          </div>
+        `
+        )
+        .join("");
+    } catch (err) {
+      status.style.color = "#f87171";
+      status.textContent = err?.message || "حدث خطأ أثناء السحب";
+    }
+  };
+}
+
+// مراقبة الصفحة: أول ما تدوس على تاج الأدمن ويظهر الفورم بتاعه، الفورم الجديد ينزل تحته تلقائياً
+const adminFormObserver = new MutationObserver(() => injectYouTubeFormInsideAdmin());
+if (document.body) {
+  adminFormObserver.observe(document.body, { childList: true, subtree: true });
+}
+injectYouTubeFormInsideAdmin();
 })();
