@@ -1141,4 +1141,73 @@
     ready,
     isAdminAuthenticated,
   };
+/**
+ * دالة استخراج رابط RSS وسحب فيديوهات قناة المدرس من يوتيوب
+ * @param {string} channelUrlOrId - لينك القناة (channel/UC...) أو قائمة التشغيل (playlist?list=...) أو الـ Channel ID مباشرة
+ * @param {object} meta - بيانات المادة والصف اللي الأدمن مختارها
+ */
+async function fetchTeacherYouTubeVideos(channelUrlOrId, meta = {}) {
+  const {
+    grade = "grade2",
+    track = "all",
+    subject = "",
+    teacher = "",
+    category = "lesson",     // "lesson" أو "motivational"
+    isGeneral = false,
+  } = meta;
+
+  const input = String(channelUrlOrId || "").trim();
+  if (!input) throw new Error("من فضلك أدخل لينك قناة المدرس أو قائمة التشغيل");
+
+  // 1. تحديد هل الرابط Playlist ولا Channel ID
+  let feedUrl = "";
+  const playlistMatch = input.match(/[?&]list=([a-zA-Z0-9_-]+)/);
+  const channelIdMatch = input.match(/channel\/(UC[a-zA-Z0-9_-]+)/);
+
+  if (playlistMatch && playlistMatch[1]) {
+    feedUrl = `https://www.youtube.com/feeds/videos.xml?playlist_id=${playlistMatch[1]}`;
+  } else if (channelIdMatch && channelIdMatch[1]) {
+    feedUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${channelIdMatch[1]}`;
+  } else if (/^UC[a-zA-Z0-9_-]+$/.test(input)) {
+    feedUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${input}`;
+  } else {
+    throw new Error(
+      "استخدم رابط قناة بصيغة youtube.com/channel/UC... أو رابط Playlist بصيغة youtube.com/playlist?list=..."
+    );
+  }
+
+  // 2. جلب الفيديوهات وتحويل XML إلى JSON باستخدام rss2json المجاني
+  const apiUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(feedUrl)}`;
+  const res = await fetch(apiUrl);
+  if (!res.ok) throw new Error("فشل الاتصال بيوتيوب، تأكد من الرابط وجرب تاني");
+
+  const data = await res.json();
+  if (data.status !== "ok" || !Array.isArray(data.items)) {
+    throw new Error("ملقتش فيديوهات في الرابط ده");
+  }
+
+  // 3. تجهيز الفيديوهات بنفس شكل الدروس عندك في الموقع
+  return data.items.map((item) => {
+    const idMatch = String(item.guid || item.link || "").match(/(?:yt:video:|v=)([a-zA-Z0-9_-]{11})/);
+    const videoId = idMatch ? idMatch[1] : item.guid;
+
+    return {
+      id: `yt_${videoId}`,
+      title: item.title || "بدون عنوان",
+      url: item.link || `https://www.youtube.com/watch?v=${videoId}`,
+      thumbnail: item.thumbnail || `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`,
+      publishedAt: item.pubDate || new Date().toISOString(),
+      grade,
+      track,
+      subject,
+      teacher,
+      category,
+      isGeneral: isGeneral || category === "motivational" || grade === "all",
+      enabled: true,
+    };
+  });
+}
+
+// إتاحة الدالة للموقع كله
+window.fetchTeacherYouTubeVideos = fetchTeacherYouTubeVideos;
 })();
