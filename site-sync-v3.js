@@ -1152,7 +1152,8 @@ async function fetchTeacherYouTubeVideos(channelUrlOrId, meta = {}) {
     subject = "",
     teacher = "",
     category = "lesson",     // "lesson" أو "motivational"
-    isGeneral = false,
+ isGeneral = false,
+  filter = "",
   } = meta;
 
   const input = String(channelUrlOrId || "").trim();
@@ -1166,9 +1167,11 @@ async function fetchTeacherYouTubeVideos(channelUrlOrId, meta = {}) {
   if (playlistMatch && playlistMatch[1]) {
     feedUrl = `https://www.youtube.com/feeds/videos.xml?playlist_id=${playlistMatch[1]}`;
   } else if (channelIdMatch && channelIdMatch[1]) {
-    feedUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${channelIdMatch[1]}`;
+    const uploadsId = "UU" + channelIdMatch[1].slice(2);
+    feedUrl = `https://www.youtube.com/feeds/videos.xml?playlist_id=${uploadsId}`;
   } else if (/^UC[a-zA-Z0-9_-]+$/.test(input)) {
-    feedUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${input}`;
+    const uploadsId = "UU" + input.slice(2);
+    feedUrl = `https://www.youtube.com/feeds/videos.xml?playlist_id=${uploadsId}`;
   } else {
     throw new Error(
       "استخدم رابط قناة بصيغة youtube.com/channel/UC... أو رابط Playlist بصيغة youtube.com/playlist?list=..."
@@ -1186,7 +1189,11 @@ async function fetchTeacherYouTubeVideos(channelUrlOrId, meta = {}) {
   }
 
   // 3. تجهيز الفيديوهات بنفس شكل الدروس عندك في الموقع
-  return data.items.map((item) => {
+  const keyword = String(filter || "").trim().toLowerCase();
+  const filteredItems = keyword
+    ? data.items.filter((item) => String(item.title || "").toLowerCase().includes(keyword))
+    : data.items;
+  return filteredItems.map((item) => {
     const idMatch = String(item.guid || item.link || "").match(/(?:yt:video:|v=)([a-zA-Z0-9_-]{11})/);
     const videoId = idMatch ? idMatch[1] : item.guid;
 
@@ -1290,7 +1297,8 @@ function injectYouTubeFormInsideAdmin() {
         <option value="revision">مراجعة</option>
       </select>
     </div>
-
+<label style="display:block;font-size:12px;margin:8px 0 4px;color:#cbd5e1;">فلتر المحتوى (اختياري - مثال: تانية ثانوي أو نحو)</label>
+<input id="yt-inline-filter" type="text" placeholder="اتركه فارغاً لجلب الكل، أو اكتب كلمة من عنوان الفيديو" style="width:100%;box-sizing:border-box;padding:10px;border-radius:10px;border:1px solid #334155;background:#1e293b;color:#f8fafc;margin-bottom:10px;">
     <button id="yt-inline-fetch-btn" type="button"
       style="width:100%;padding:10px;border-radius:10px;border:none;background:#2563eb;color:#fff;font-weight:bold;cursor:pointer;font-size:14px;">
       جلب وحفظ الفيديوهات الآن
@@ -1313,6 +1321,7 @@ function injectYouTubeFormInsideAdmin() {
     const subject = card.querySelector("#yt-inline-subject").value.trim();
     const teacher = card.querySelector("#yt-inline-teacher").value.trim();
     const category = card.querySelector("#yt-inline-category").value;
+const filter = card.querySelector("#yt-inline-filter")?.value.trim() || "";
 
     status.style.color = "#93c5fd";
     status.textContent = "جاري سحب الفيديوهات من يوتيوب...";
@@ -1326,6 +1335,7 @@ function injectYouTubeFormInsideAdmin() {
         teacher,
         category,
         isGeneral: grade === "all" || category === "motivational",
+        filter,
       });
 
    // الحفظ المباشر في قسم المدرسين (المربوط بـ Supabase وكل الأجهزة)
