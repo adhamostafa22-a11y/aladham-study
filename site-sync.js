@@ -1,0 +1,530 @@
+(function () {
+  "use strict";
+
+  const projectUrl = "https://vsxqusdozcrafrfaqgro.supabase.co";
+  const publishableKey = "sb_publishable_ISYKquanw0WlOf0U8rUYjg_51GkL6OQ";
+  const authStorageKey = "aladham_supabase_admin_session_v1";
+  const contentKeys = new Set([
+    "aladham_teachers_v2",
+    "aladham_lives_v2",
+    "aladham_assessments_v2",
+    "aladham_books_v2",
+    "aladham_custom_lessons_v2",
+    "aladham_site_config_v2",
+  ]);
+  const channel =
+    typeof BroadcastChannel === "function"
+      ? new BroadcastChannel("aladham_realtime_sync")
+      : null;
+  const nativeGetItem = Storage.prototype.getItem;
+  const nativeSetItem = Storage.prototype.setItem;
+  const nativeRemoveItem = Storage.prototype.removeItem;
+  const pendingWrites = new Map();
+  let writeTimer = null;
+  let writeInFlight = false;
+  let loadPromise = null;
+  let session = readSession();
+  let verifiedUserId = null;
+  let lastRemoteValues = new Map();
+
+  function readSession() {
+    try {
+      const value = JSON.parse(nativeGetItem.call(localStorage, authStorageKey));
+      return value && typeof value.access_token === "string" ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function saveSession(value) {
+    session = value;
+    verifiedUserId = null;
+    if (value) {
+      nativeSetItem.call(localStorage, authStorageKey, JSON.stringify(value));
+      addLogoutButton();
+    } else {
+      nativeRemoveItem.call(localStorage, authStorageKey);
+      removeLogoutButton();
+    }
+  }
+
+  function reportError(message) {
+    if (!document.body) {
+      document.addEventListener("DOMContentLoaded", () => reportError(message), {
+        once: true,
+      });
+      return;
+    }
+    let banner = document.getElementById("aladham-sync-status");
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.id = "aladham-sync-status";
+      banner.setAttribute("role", "status");
+      banner.style.cssText =
+        "position:fixed;z-index:99999;bottom:12px;right:12px;max-width:min(420px,calc(100vw - 24px));padding:10px 14px;border:1px solid #f59e0b;border-radius:12px;background:#111827;color:#fff;font:600 13px/1.6 sans-serif;box-shadow:0 8px 30px #0005";
+      document.body.appendChild(banner);
+    }
+    banner.textContent = message;
+  }
+
+  function clearError() {
+    document.getElementById("aladham-sync-status")?.remove();
+  }
+
+  async function responseJson(response) {
+    const body = await response.text();
+    let data = null;
+    if (body) {
+      try {
+        data = JSON.parse(body);
+      } catch {
+        data = { message: body };
+      }
+    }
+    if (!response.ok) {
+      throw new Error(data?.msg || data?.message || `HTTP ${response.status}`);
+    }
+    return data;
+  }
+
+  async function authRequest(path, body) {
+    const response = await fetch(`${projectUrl}/auth/v1/${path}`, {
+      method: "POST",
+      headers: {
+        apikey: publishableKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10000),
+    });
+    return responseJson(response);
+  }
+
+  async function validSession() {
+    if (!session) return null;
+    const expiresAt = Number(session.expires_at || 0);
+    if (expiresAt <= Math.floor(Date.now() / 1000) + 60) {
+      if (!session.refresh_token) {
+        saveSession(null);
+        return null;
+      }
+      try {
+        const refreshed = await authRequest("token?grant_type=refresh_token", {
+          refresh_token: session.refresh_token,
+        });
+        saveSession({
+          ...refreshed,
+          expires_at:
+            Math.floor(Date.now() / 1000) + Number(refreshed.expires_in || 3600),
+        });
+      } catch (error) {
+        saveSession(null);
+        reportError("انتهت جلسة الأدمن. سجّل الدخول مرة أخرى لمزامنة التعديلات.");
+        return null;
+      }
+    }
+    if (verifiedUserId !== session.user?.id) {
+      const response = await fetch(
+        `${projectUrl}/rest/v1/site_admins?select=user_id&limit=1`,
+        {
+          headers: {
+            apikey: publishableKey,
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          signal: AbortSignal.timeout(10000),
+        },
+      );
+      const admins = await responseJson(response);
+      if (!admins.length || admins[0].user_id !== session.user?.id) {
+        saveSession(null);
+        throw new Error("Supabase account is not authorized as a site admin");
+      }
+      verifiedUserId = session.user.id;
+      addLogoutButton();
+    }
+    return session;
+  }
+
+  async function fetchRows(accessToken) {
+    const headers = { apikey: publishableKey };
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+    const response = await fetch(
+      `${projectUrl}/rest/v1/site_content?select=storage_key,value,updated_at`,
+      { headers, cache: "no-store", signal: AbortSignal.timeout(10000) },
+    );
+    return responseJson(response);
+  }
+
+  function notifyApp(key) {
+    const message = { key, ts: Date.now() };
+    if (channel) channel.postMessage(message);
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key,
+        newValue: nativeGetItem.call(localStorage, key),
+        storageArea: localStorage,
+      }),
+    );
+  }
+
+  function applyRows(rows) {
+    const nextValues = new Map();
+    for (const row of rows) {
+      if (!contentKeys.has(row.storage_key)) continue;
+      if (pendingWrites.has(row.storage_key)) continue;
+      const serialized = JSON.stringify(row.value);
+      nextValues.set(row.storage_key, serialized);
+      if (lastRemoteValues.get(row.storage_key) !== serialized) {
+        nativeSetItem.call(localStorage, row.storage_key, serialized);
+        notifyApp(row.storage_key);
+      }
+    }
+    lastRemoteValues = nextValues;
+  }
+
+  function loadRemote() {
+    if (loadPromise) return loadPromise;
+    loadPromise = (async () => {
+      try {
+        let accessToken = null;
+        try {
+          accessToken = (await validSession())?.access_token || null;
+        } catch {
+          accessToken = null;
+        }
+        applyRows(await fetchRows(accessToken));
+        clearError();
+        return true;
+      } catch (error) {
+        reportError("تعذّر تحميل محتوى الموقع من Supabase. سيظهر المحتوى المحفوظ على هذا الجهاز.");
+        console.error("Supabase content read failed:", error.message);
+        return false;
+      } finally {
+        loadPromise = null;
+      }
+    })();
+    return loadPromise;
+  }
+
+  async function writeRows(rows) {
+    const currentSession = await validSession();
+    if (rows.length === 0) return;
+    if (!currentSession) throw new Error("Admin session is not available");
+    const response = await fetch(
+      `${projectUrl}/rest/v1/site_content?on_conflict=storage_key`,
+      {
+        method: "POST",
+        headers: {
+          apikey: publishableKey,
+          Authorization: `Bearer ${currentSession.access_token}`,
+          "Content-Type": "application/json",
+          Prefer: "resolution=merge-duplicates,return=minimal",
+        },
+        body: JSON.stringify(rows),
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+    await responseJson(response);
+    for (const row of rows) {
+      lastRemoteValues.set(row.storage_key, JSON.stringify(row.value));
+    }
+    clearError();
+  }
+
+  async function uploadVideo(file) {
+    if (file.size > 50 * 1024 * 1024) {
+      throw new Error("Video files must be 50 MB or smaller");
+    }
+    const extension = file.name.includes(".")
+      ? file.name.split(".").pop().replace(/[^a-zA-Z0-9]/g, "").slice(0, 8)
+      : "mp4";
+    const acceptedExtensions = new Set([
+      "mp4",
+      "m4v",
+      "mov",
+      "webm",
+      "3gp",
+      "ogv",
+      "mkv",
+    ]);
+    if (!file.type.startsWith("video/") && !acceptedExtensions.has(extension.toLowerCase())) {
+      throw new Error("Choose a video file");
+    }
+    const currentSession = await validSession();
+    if (!currentSession) throw new Error("Admin session is not available");
+    const objectPath = `videos/${crypto.randomUUID()}.${extension || "mp4"}`;
+    const encodedPath = objectPath.split("/").map(encodeURIComponent).join("/");
+    const response = await fetch(
+      `${projectUrl}/storage/v1/object/site-videos/${encodedPath}`,
+      {
+        method: "POST",
+        headers: {
+          apikey: publishableKey,
+          Authorization: `Bearer ${currentSession.access_token}`,
+          "Content-Type": file.type || "application/octet-stream",
+        },
+        body: file,
+        signal: AbortSignal.timeout(180000),
+      },
+    );
+    await responseJson(response);
+    return `${projectUrl}/storage/v1/object/public/site-videos/${encodedPath}`;
+  }
+
+  function attachVideoUploaders() {
+    if (!isAdminAuthenticated()) return;
+    const videoInputs = document.querySelectorAll('input[type="url"]');
+    for (const input of videoInputs) {
+      if (!input.placeholder.includes("رابط الفيديو")) continue;
+      if (input.dataset.aladhamUploader) continue;
+      input.dataset.aladhamUploader = "true";
+      const wrapper = document.createElement("div");
+      wrapper.style.cssText =
+        "display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap";
+      const fileInput = document.createElement("input");
+      fileInput.type = "file";
+      fileInput.accept = "video/*,.mp4,.m4v,.mov,.webm,.3gp,.ogv,.mkv";
+      fileInput.hidden = true;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "أو ارفع فيديو من الجهاز (حتى 50 MB)";
+      button.style.cssText =
+        "padding:8px 12px;border:1px solid #7c3aed;border-radius:10px;background:#7c3aed;color:white;font:600 12px Cairo,Arial,sans-serif;cursor:pointer";
+      const status = document.createElement("span");
+      status.setAttribute("role", "status");
+      status.style.cssText = "font:12px/1.5 Cairo,Arial,sans-serif;color:#475569";
+      button.addEventListener("click", () => fileInput.click());
+      fileInput.addEventListener("change", async () => {
+        const file = fileInput.files?.[0];
+        if (!file) return;
+        button.disabled = true;
+        status.textContent = "جارٍ رفع الفيديو...";
+        try {
+          const publicUrl = await uploadVideo(file);
+          const valueSetter = Object.getOwnPropertyDescriptor(
+            HTMLInputElement.prototype,
+            "value",
+          ).set;
+          valueSetter.call(input, publicUrl);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          status.textContent = "تم الرفع. احفظ الفيديو من لوحة الأدمن.";
+        } catch (error) {
+          status.textContent =
+            error.message === "Video files must be 50 MB or smaller"
+              ? "حجم الفيديو أكبر من 50 MB؛ استخدم رابطًا خارجيًا."
+              : error.message === "Choose a video file"
+                ? "اختر ملف فيديو صالحًا."
+                : "فشل الرفع. تحقق من إعداد Supabase وحاول مرة أخرى.";
+          console.error("Supabase video upload failed:", error.message);
+        } finally {
+          button.disabled = false;
+          fileInput.value = "";
+        }
+      });
+      wrapper.append(fileInput, button, status);
+      input.insertAdjacentElement("afterend", wrapper);
+    }
+  }
+
+  async function flushWrites() {
+    writeTimer = null;
+    if (writeInFlight || pendingWrites.size === 0) return;
+    writeInFlight = true;
+    const snapshot = [...pendingWrites].map(([storage_key, value]) => ({
+      storage_key,
+      value,
+    }));
+    let retryDelay = 250;
+    try {
+      await writeRows(snapshot);
+      for (const row of snapshot) {
+        if (
+          JSON.stringify(pendingWrites.get(row.storage_key)) ===
+          JSON.stringify(row.value)
+        ) {
+          pendingWrites.delete(row.storage_key);
+        }
+      }
+      clearError();
+    } catch (error) {
+      retryDelay = 5000;
+      reportError("تعذّر حفظ التعديل في Supabase. سيُعاد المحاولة تلقائيًا.");
+      console.error("Supabase content write failed:", error.message);
+    } finally {
+      writeInFlight = false;
+      if (pendingWrites.size) writeTimer = setTimeout(flushWrites, retryDelay);
+    }
+  }
+
+  function queueWrite(key, rawValue) {
+    if (!contentKeys.has(key) || !session) return;
+    try {
+      pendingWrites.set(key, JSON.parse(rawValue));
+    } catch {
+      reportError("تعذّر حفظ التعديل: بيانات المحتوى غير صالحة.");
+      return;
+    }
+    if (writeTimer) clearTimeout(writeTimer);
+    writeTimer = setTimeout(flushWrites, 250);
+  }
+
+  Storage.prototype.setItem = function (key, value) {
+    nativeSetItem.call(this, key, value);
+    if (this === localStorage) queueWrite(String(key), String(value));
+  };
+
+  async function seedMissingRows() {
+    const rows = await fetchRows(session.access_token);
+    const present = new Set(rows.map((row) => row.storage_key));
+    const missing = [];
+    for (const key of contentKeys) {
+      if (present.has(key)) continue;
+      const rawValue = nativeGetItem.call(localStorage, key);
+      if (rawValue === null) continue;
+      try {
+        missing.push({ storage_key: key, value: JSON.parse(rawValue) });
+      } catch {
+        console.error(`Skipped invalid local site content for ${key}.`);
+      }
+    }
+    if (missing.length) await writeRows(missing);
+  }
+
+  function createLoginDialog() {
+    const backdrop = document.createElement("div");
+    backdrop.id = "aladham-admin-login";
+    backdrop.style.cssText =
+      "position:fixed;inset:0;z-index:100000;display:grid;place-items:center;padding:20px;background:#020617dd;backdrop-filter:blur(8px);font-family:Cairo,Arial,sans-serif";
+    backdrop.innerHTML = `
+      <form style="box-sizing:border-box;width:min(420px,100%);padding:24px;border:1px solid #475569;border-radius:20px;background:#0f172a;color:#fff;box-shadow:0 20px 60px #0008" dir="rtl">
+        <h2 style="margin:0 0 8px;font-size:20px">دخول الأدمن</h2>
+        <p style="margin:0 0 18px;color:#cbd5e1;font-size:14px">سجّل الدخول بحساب الأدمن في Supabase لإدارة محتوى الموقع.</p>
+        <label style="display:block;margin:12px 0 6px;font-size:13px">البريد الإلكتروني</label>
+        <input name="email" type="email" autocomplete="username" required style="box-sizing:border-box;width:100%;padding:11px;border:1px solid #64748b;border-radius:10px;background:#1e293b;color:#fff">
+        <label style="display:block;margin:12px 0 6px;font-size:13px">كلمة المرور</label>
+        <input name="password" type="password" autocomplete="current-password" required style="box-sizing:border-box;width:100%;padding:11px;border:1px solid #64748b;border-radius:10px;background:#1e293b;color:#fff">
+        <p data-error role="alert" style="min-height:20px;margin:10px 0;color:#fca5a5;font-size:13px"></p>
+        <div style="display:flex;gap:8px">
+          <button type="button" data-cancel style="flex:1;padding:11px;border:0;border-radius:10px;background:#334155;color:#fff;cursor:pointer">إلغاء</button>
+          <button type="submit" style="flex:1;padding:11px;border:0;border-radius:10px;background:#f59e0b;color:#111827;font-weight:700;cursor:pointer">دخول</button>
+        </div>
+      </form>`;
+    document.body.appendChild(backdrop);
+    backdrop.querySelector("[data-cancel]").addEventListener("click", () => backdrop.remove());
+    backdrop.addEventListener("click", (event) => {
+      if (event.target === backdrop) backdrop.remove();
+    });
+    return backdrop;
+  }
+
+  async function signInAndOpen(button) {
+    if (document.getElementById("aladham-admin-login")) return;
+    const dialog = createLoginDialog();
+    const form = dialog.querySelector("form");
+    const errorBox = dialog.querySelector("[data-error]");
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const submit = form.querySelector('button[type="submit"]');
+      submit.disabled = true;
+      submit.textContent = "جارٍ التحقق...";
+      errorBox.textContent = "";
+      try {
+        const values = new FormData(form);
+        const result = await authRequest("token?grant_type=password", {
+          email: String(values.get("email")).trim(),
+          password: String(values.get("password")),
+        });
+        saveSession({
+          ...result,
+          expires_at: Math.floor(Date.now() / 1000) + Number(result.expires_in || 3600),
+        });
+        if (!(await validSession())) {
+          throw new Error("Supabase admin account verification failed");
+        }
+        await seedMissingRows();
+        if (!(await loadRemote())) {
+          throw new Error("Supabase content could not be loaded");
+        }
+        dialog.remove();
+        button.click();
+      } catch (error) {
+        errorBox.textContent = "تعذّر تسجيل الدخول أو مزامنة المحتوى. راجع البريد وكلمة المرور وإعداد Supabase.";
+        console.error("Supabase admin sign-in failed:", error.message);
+      } finally {
+        if (submit.isConnected) {
+          submit.disabled = false;
+          submit.textContent = "دخول";
+        }
+      }
+    });
+  }
+
+  function addLogoutButton() {
+    if (document.getElementById("aladham-admin-logout")) return;
+    if (!document.body) {
+      document.addEventListener("DOMContentLoaded", addLogoutButton, { once: true });
+      return;
+    }
+    const button = document.createElement("button");
+    button.id = "aladham-admin-logout";
+    button.type = "button";
+    button.textContent = "خروج الأدمن";
+    button.style.cssText =
+      "position:fixed;z-index:99998;top:12px;left:12px;padding:8px 12px;border:1px solid #f59e0b;border-radius:10px;background:#111827;color:#fff;font:600 12px Cairo,Arial,sans-serif;cursor:pointer";
+    button.addEventListener("click", () => {
+      if (window.confirm("هل تريد تسجيل الخروج من لوحة الأدمن؟")) {
+        saveSession(null);
+        window.location.reload();
+      }
+    });
+    document.body.appendChild(button);
+  }
+
+  function removeLogoutButton() {
+    document.getElementById("aladham-admin-logout")?.remove();
+  }
+
+  function isAdminAuthenticated() {
+    return Boolean(
+      session &&
+        verifiedUserId === session.user?.id &&
+        Number(session.expires_at || 0) > Date.now() / 1000,
+    );
+  }
+
+  document.addEventListener(
+    "click",
+    (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const button = target?.closest('button[aria-label="فتح لوحة تحكم الأدمن"]');
+      if (!button || isAdminAuthenticated()) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      validSession()
+        .then((currentSession) => {
+          if (currentSession) button.click();
+          else signInAndOpen(button);
+        })
+        .catch(() => signInAndOpen(button));
+    },
+    true,
+  );
+
+  const uploaderObserver = new MutationObserver(attachVideoUploaders);
+  if (document.documentElement) {
+    uploaderObserver.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+    });
+  }
+  if (isAdminAuthenticated()) addLogoutButton();
+  const ready = loadRemote();
+  setInterval(() => {
+    if (!document.hidden) loadRemote();
+  }, 10000);
+
+  window.aladhamSync = {
+    ready,
+    isAdminAuthenticated,
+  };
+})();
