@@ -1358,10 +1358,71 @@ function injectYouTubeFormInsideAdmin() {
   };
 }
 
-// مراقبة الصفحة: أول ما تدوس على تاج الأدمن ويظهر الفورم بتاعه، الفورم الجديد ينزل تحته تلقائياً
-const adminFormObserver = new MutationObserver(() => injectYouTubeFormInsideAdmin());
-if (document.body) {
-  adminFormObserver.observe(document.body, { childList: true, subtree: true });
+/**
+ * دالة فلترة الدروس وفيديوهات اليوتيوب بكل الاختيارات
+ */
+function filterLessonsAndVideos(videos = [], filters = {}) {
+  const {
+    grade = "all",
+    track = "all",
+    category = "all",
+    search = "",
+    includeGeneral = true,
+    showHidden = false,
+    excludeIds = [],
+  } = filters;
+
+  const query = String(search).trim().toLowerCase();
+  const excludedSet = new Set(excludeIds.map(String));
+
+  return videos.filter((video) => {
+    if (!video) return false;
+    if (!showHidden && video.enabled === false) return false;
+    if (excludedSet.has(String(video.id))) return false;
+
+    const isGeneralVideo =
+      video.isGeneral === true ||
+      video.grade === "all" ||
+      video.category === "motivational";
+
+    if (grade !== "all" && !(includeGeneral && isGeneralVideo)) {
+      if (video.grade && video.grade !== grade) return false;
+    }
+
+    if (track !== "all" && !(includeGeneral && isGeneralVideo)) {
+      if (video.track && video.track !== "all" && video.track !== track) {
+        return false;
+      }
+    }
+
+    if (category !== "all" && video.category !== category) return false;
+
+    if (query) {
+      const title = String(video.title || "").toLowerCase();
+      const teacher = String(video.teacher || "").toLowerCase();
+      const url = String(video.url || "").toLowerCase();
+      if (!title.includes(query) && !teacher.includes(query) && !url.includes(query)) {
+        return false;
+      }
+    }
+
+    return true;
+  });
 }
-injectYouTubeFormInsideAdmin();
+
+window.filterLessonsAndVideos = filterLessonsAndVideos;
+
+// تشغيل المراقب بشكل مضمون حتى لو السكريبت اتحمل قبل الـ body
+const adminFormObserver = new MutationObserver(() => injectYouTubeFormInsideAdmin());
+if (document.documentElement) {
+  adminFormObserver.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+  });
+}
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", injectYouTubeFormInsideAdmin, { once: true });
+} else {
+  injectYouTubeFormInsideAdmin();
+}
 })();
