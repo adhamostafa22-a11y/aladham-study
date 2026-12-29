@@ -1351,10 +1351,6 @@ function injectYouTubeFormInsideAdmin() {
    localStorage.setItem(teachersKey, JSON.stringify(Array.from(mergedMap.values())));
    notifyApp(teachersKey);
       
-   allLessons[bucketKey] = Array.from(mergedMap.values());
-   // ده أوتوماتيك هيبعتها لـ Supabase ويحدثها عند كل الطلاب
-   localStorage.setItem(lessonsKey, JSON.stringify(allLessons));
-   notifyApp(lessonsKey);
 
       status.style.color = "#4ade80";
       status.textContent = `تم سحب وحفظ ${videos.length} فيديو بنجاح!`;
