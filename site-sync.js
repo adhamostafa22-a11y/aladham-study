@@ -403,6 +403,7 @@
         <input name="email" type="email" autocomplete="username" required style="box-sizing:border-box;width:100%;padding:11px;border:1px solid #64748b;border-radius:10px;background:#1e293b;color:#fff">
         <label style="display:block;margin:12px 0 6px;font-size:13px">كلمة المرور</label>
         <input name="password" type="password" autocomplete="current-password" required style="box-sizing:border-box;width:100%;padding:11px;border:1px solid #64748b;border-radius:10px;background:#1e293b;color:#fff">
+        <button type="button" data-recover style="margin-top:12px;padding:0;border:0;background:transparent;color:#c4b5fd;font:600 13px Cairo,Arial,sans-serif;cursor:pointer">نسيت كلمة المرور؟</button>
         <p data-error role="alert" style="min-height:20px;margin:10px 0;color:#fca5a5;font-size:13px"></p>
         <div style="display:flex;gap:8px">
           <button type="button" data-cancel style="flex:1;padding:11px;border:0;border-radius:10px;background:#334155;color:#fff;cursor:pointer">إلغاء</button>
@@ -502,6 +503,32 @@
     const dialog = createLoginDialog();
     const form = dialog.querySelector("form");
     const errorBox = dialog.querySelector("[data-error]");
+    const recoverButton = dialog.querySelector("[data-recover]");
+    recoverButton.addEventListener("click", async () => {
+      const email = String(new FormData(form).get("email") || "").trim();
+      if (!email) {
+        errorBox.textContent = "اكتب البريد الإلكتروني أولًا.";
+        return;
+      }
+      recoverButton.disabled = true;
+      errorBox.textContent = "";
+      try {
+        const redirectTo = `${window.location.origin}${window.location.pathname}${window.location.search}`;
+        await authRequest(
+          `recover?redirect_to=${encodeURIComponent(redirectTo)}`,
+          { email },
+        );
+        errorBox.style.color = "#a7f3d0";
+        errorBox.textContent =
+          "لو الحساب موجود، هتوصلك رسالة فيها رابط آمن لتعيين كلمة مرور جديدة.";
+      } catch (error) {
+        errorBox.style.color = "#fca5a5";
+        errorBox.textContent = "تعذّر إرسال الرابط. حاول بعد قليل.";
+        console.error("Supabase password recovery request failed:", error.message);
+      } finally {
+        recoverButton.disabled = false;
+      }
+    });
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const submit = form.querySelector('button[type="submit"]');
