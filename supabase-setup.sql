@@ -69,6 +69,7 @@ create policy "Public can read site content"
       'aladham_books_v2',
       'aladham_custom_lessons_v2',
       'aladham_site_config_v2',
+      'aladham_notifications_v2',
       'aladham_forum_v2',
       'aladham_suggestions_v2'
     )
@@ -146,7 +147,6 @@ where storage_key in (
   'aladham_students_v2',
   'aladham_cheating_v2',
   'aladham_enforcements_v2',
-  'aladham_notifications_v2',
   'aladham_read_notifs_v2'
 );
 

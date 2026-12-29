@@ -11,6 +11,7 @@
     "aladham_books_v2",
     "aladham_custom_lessons_v2",
     "aladham_site_config_v2",
+    "aladham_notifications_v2",
     "aladham_suggestions_v2",
     "aladham_forum_v2",
   ]);
@@ -171,6 +172,18 @@
         storageArea: localStorage,
       }),
     );
+  }
+
+  function publicNotifications(value) {
+    return Array.isArray(value)
+      ? value.filter((notification) => notification?.type === "global")
+      : [];
+  }
+
+  function privateNotifications(value) {
+    return Array.isArray(value)
+      ? value.filter((notification) => notification?.type !== "global")
+      : [];
   }
 
   const knownEventIds = new Set();
@@ -432,7 +445,18 @@
       const serialized = JSON.stringify(row.value);
       nextValues.set(row.storage_key, serialized);
       if (lastRemoteValues.get(row.storage_key) !== serialized) {
-        nativeSetItem.call(localStorage, row.storage_key, serialized);
+        const value =
+          row.storage_key === "aladham_notifications_v2"
+            ? [
+                ...publicNotifications(row.value),
+                ...privateNotifications(
+                  JSON.parse(
+                    nativeGetItem.call(localStorage, row.storage_key) || "[]",
+                  ),
+                ),
+              ]
+            : row.value;
+        nativeSetItem.call(localStorage, row.storage_key, JSON.stringify(value));
         notifyApp(row.storage_key);
       }
       if (row.storage_key === "aladham_books_v2") booksRows = row.value;
@@ -469,7 +493,29 @@
         } catch {
           accessToken = null;
         }
-        applyRows(await fetchRows(accessToken));
+        const rows = await fetchRows(accessToken);
+        if (
+          accessToken &&
+          !rows.some((row) => row.storage_key === "aladham_notifications_v2")
+        ) {
+          const localValue = nativeGetItem.call(
+            localStorage,
+            "aladham_notifications_v2",
+          );
+          if (localValue) {
+            const notifications = publicNotifications(JSON.parse(localValue));
+            if (notifications.length) {
+              await writeRows([
+                { storage_key: "aladham_notifications_v2", value: notifications },
+              ]);
+              rows.push({
+                storage_key: "aladham_notifications_v2",
+                value: notifications,
+              });
+            }
+          }
+        }
+        applyRows(rows);
         clearError();
         return true;
       } catch (error) {
@@ -491,8 +537,17 @@
     } catch {
       currentSession = null;
     }
-    const sharedRows = rows.filter((row) => sharedWriteKeys.has(row.storage_key));
-    const adminRows = rows.filter((row) => !sharedWriteKeys.has(row.storage_key));
+    const preparedRows = rows.map((row) =>
+      row.storage_key === "aladham_notifications_v2"
+        ? { ...row, value: publicNotifications(row.value) }
+        : row,
+    );
+    const sharedRows = preparedRows.filter((row) =>
+      sharedWriteKeys.has(row.storage_key),
+    );
+    const adminRows = preparedRows.filter(
+      (row) => !sharedWriteKeys.has(row.storage_key),
+    );
     const writeGroup = async (group, requireAdmin) => {
       if (group.length === 0) return;
       if (requireAdmin && !currentSession) {
