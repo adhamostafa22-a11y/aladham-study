@@ -1329,11 +1329,33 @@ function injectYouTubeFormInsideAdmin() {
         isGeneral: grade === "all" || category === "motivational",
       });
 
-      const key = "aladham_yt_imported_videos_v1";
-      const existing = JSON.parse(localStorage.getItem(key) || "[]");
-      const mergedMap = new Map(existing.map((v) => [v.id, v]));
-      videos.forEach((v) => mergedMap.set(v.id, v));
-      localStorage.setItem(key, JSON.stringify(Array.from(mergedMap.values())));
+// 1. الحفظ جوه قائمة الدروس الفعلية المربوطة بـ Supabase
+   const lessonsKey = "aladham_custom_lessons_v2";
+   const allLessons = JSON.parse(localStorage.getItem(lessonsKey) || "{}");
+   const bucketKey = subject || category || "general";
+   const currentList = Array.isArray(allLessons[bucketKey]) ? allLessons[bucketKey] : [];
+
+   const mergedMap = new Map(currentList.map((v) => [v.id, v]));
+   videos.forEach((v) => {
+     mergedMap.set(v.id, {
+       ...v,
+       // نفس الخصائص الأساسية اللي واجهة الطلاب بتقرأها
+       title: v.title,
+       url: v.url,
+       videoUrl: v.url,
+       teacher: v.teacher || teacher,
+       subject: v.subject || subject,
+       grade: v.grade,
+       track: v.track,
+       category: v.category,
+       enabled: true,
+     });
+   });
+
+   allLessons[bucketKey] = Array.from(mergedMap.values());
+   // ده أوتوماتيك هيبعتها لـ Supabase ويحدثها عند كل الطلاب
+   localStorage.setItem(lessonsKey, JSON.stringify(allLessons));
+   notifyApp(lessonsKey);
 
       status.style.color = "#4ade80";
       status.textContent = `تم سحب وحفظ ${videos.length} فيديو بنجاح!`;
