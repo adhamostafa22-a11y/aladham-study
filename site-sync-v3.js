@@ -886,7 +886,8 @@
     }
   
 if (missing.length) await writeRows(missing);
-  function createLoginDialog() {
+} 
+    function createLoginDialog() {
     const backdrop = document.createElement("div");
     backdrop.id = "aladham-admin-login";
     backdrop.style.cssText =
