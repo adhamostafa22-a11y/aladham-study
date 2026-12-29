@@ -417,19 +417,7 @@
           writeAdminEvent("student_registered", payload);
         }
       } else {
-        const existingIds = new Set(previous.map((row) => String(row.id)));
-        for (const incident of next) {
-          if (existingIds.has(String(incident.id))) continue;
-          writeAdminEvent("cheat_detected", {
-            id: String(incident.id),
-            studentEmail: String(incident.studentEmail || "").slice(0, 254),
-            studentName: String(incident.studentName || "طالب").slice(0, 120),
-            examTitle: String(incident.examTitle || "").slice(0, 200),
-            source: String(incident.source || "").slice(0, 120),
-            attemptNumber: Number(incident.attemptNumber || 1),
-            timestamp: incident.timestamp,
-          });
-        }
+
       }
     } catch (error) {
       console.error("Could not create admin activity event:", error.message);
