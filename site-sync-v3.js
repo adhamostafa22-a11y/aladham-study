@@ -1329,29 +1329,28 @@ function injectYouTubeFormInsideAdmin() {
         isGeneral: grade === "all" || category === "motivational",
       });
 
-// 1. الحفظ جوه قائمة الدروس الفعلية المربوطة بـ Supabase
-   const lessonsKey = "aladham_custom_lessons_v2";
-   const allLessons = JSON.parse(localStorage.getItem(lessonsKey) || "{}");
- const bucketKey = grade === "grade1" ? "grade1" : "grade2";
-   const currentList = Array.isArray(allLessons[bucketKey]) ? allLessons[bucketKey] : [];
+   // الحفظ المباشر في قسم المدرسين (المربوط بـ Supabase وكل الأجهزة)
+   const teachersKey = "aladham_teachers_v2";
+   const existingTeachers = JSON.parse(localStorage.getItem(teachersKey) || "[]");
+   const targetGrade = grade === "grade1" ? "grade1" : "grade2";
 
-   const mergedMap = new Map(currentList.map((v) => [v.id, v]));
-   videos.forEach((v) => {
-     mergedMap.set(v.id, {
-       ...v,
-       // نفس الخصائص الأساسية اللي واجهة الطلاب بتقرأها
+   const mergedMap = new Map(existingTeachers.map((item) => [item.videoUrl || item.id, item]));
+   videos.forEach((v, idx) => {
+     const videoUrl = v.url;
+     mergedMap.set(videoUrl, {
+       id: `tv-yt-${v.id || Date.now() + idx}`,
+       grade: targetGrade,
        title: v.title,
-       url: v.url,
-       videoUrl: v.url,
-       teacher: v.teacher || teacher,
-       subject: v.subject || subject,
-       grade: v.grade,
-       track: v.track,
-       category: v.category,
-       enabled: true,
+       videoUrl: videoUrl,
+       createdAt: Date.now() + idx,
+       subjectName: subject || v.subject || "اللغة العربية",
+       teacherName: teacher || v.teacher || "المدرس",
      });
    });
 
+   localStorage.setItem(teachersKey, JSON.stringify(Array.from(mergedMap.values())));
+   notifyApp(teachersKey);
+      
    allLessons[bucketKey] = Array.from(mergedMap.values());
    // ده أوتوماتيك هيبعتها لـ Supabase ويحدثها عند كل الطلاب
    localStorage.setItem(lessonsKey, JSON.stringify(allLessons));
