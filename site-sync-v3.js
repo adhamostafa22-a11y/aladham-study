@@ -322,7 +322,7 @@
         const key = String(event.payload.email || "").toLowerCase();
         if (key && !students[key]) students[key] = event.payload;
       }
-      if (!initialEventLoad) showAdminEvent(event);
+      if (!initialEventLoad && isAdminAuthenticated()) showAdminEvent(event);
     }
     if (cheating) {
       nativeSetItem.call(localStorage, "aladham_cheating_v2", JSON.stringify(cheating));
