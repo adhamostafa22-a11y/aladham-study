@@ -884,9 +884,8 @@
         console.error(`Skipped invalid local site content for ${key}.`);
       }
     }
-    if (missing.length) await writeRows(missing);
-  }
-
+  
+if (missing.length) await writeRows(missing);
   function createLoginDialog() {
     const backdrop = document.createElement("div");
     backdrop.id = "aladham-admin-login";
@@ -1347,11 +1346,11 @@ function injectYouTubeFormInsideAdmin() {
        teacherName: teacher || v.teacher || "المدرس",
      });
    });
-
-   localStorage.setItem(teachersKey, JSON.stringify(Array.from(mergedMap.values())));
-   notifyApp(teachersKey);
-      
-
+const finalTeachers = Array.from(mergedMap.values());
+localStorage.setItem(teachersKey, JSON.stringify(finalTeachers));
+await writeRows([{ storage_key: teachersKey, value: finalTeachers }]);
+notifyApp(teachersKey);
+ 
       status.style.color = "#4ade80";
       status.textContent = `تم سحب وحفظ ${videos.length} فيديو بنجاح!`;
 
