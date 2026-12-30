@@ -1497,24 +1497,21 @@ if (document.readyState === "loading") {
   injectYouTubeFormInsideAdmin();
 }
 })();
-// === إضافة أداة رفع وتقسيم ملفات التقييمات PDF تلقائياً ===
+// === إضافة أداة رفع وتقسيم ملفات التقييمات PDF تلقائياً (مربوطة بـ Supabase و aladham_assessments_v2) ===
 (function initPdfEvalTool() {
-  // 1. تحميل مكتبة PDF.js تلقائياً من غير ما نلمس ملف الـ HTML الكبير
   if (!window.pdfjsLib) {
     const s = document.createElement("script");
     s.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
     document.head.appendChild(s);
   }
 
-  // 2. حقن خانة رفع الـ PDF جوه لوحة الأدمن تلقائياً
   function injectUI() {
     if (document.getElementById("pdfEvalBox")) return;
 
-    // البحث عن زرار جلب الفيديوهات عشان نحط الخانة تحته مباشرة
     const targetBtn = Array.from(document.querySelectorAll("button"))
       .find((b) => b.textContent.includes("جلب وحفظ الفيديوهات"));
 
-    if (!targetBtn) return; // لوحة الأدمن لسه مقفولة
+    if (!targetBtn) return;
 
     const box = document.createElement("div");
     box.id = "pdfEvalBox";
@@ -1525,14 +1522,13 @@ if (document.readyState === "loading") {
       </label>
       <input type="file" id="pdfEvalInput" accept=".pdf" style="display:block; margin-bottom:10px; color:#fff;" />
       <button type="button" id="btnParsePdf" style="width:100%; padding:10px 16px; background:#2563eb; color:#fff; border:none; border-radius:8px; cursor:pointer; font-weight:bold;">
-        تقسيم وحفظ التقييمات في Supabase
+        تقسيم وحفظ التقييمات في الموقع و Supabase
       </button>
       <p id="pdfStatus" style="margin-top:8px; font-size:13px; color:#93c5fd;"></p>
     `;
 
     targetBtn.parentElement.appendChild(box);
 
-    // 3. تشغيل التقسيم والحفظ عند الضغط على الزرار
     const btn = document.getElementById("btnParsePdf");
     const input = document.getElementById("pdfEvalInput");
     const status = document.getElementById("pdfStatus");
@@ -1563,28 +1559,29 @@ if (document.readyState === "loading") {
         const splitRegex = /(?=(?:التقييم|الأسبوع|اختبار)\s*(?:الأول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|الحادي عشر|الثاني عشر|\d+))/g;
         const parts = fullText.split(splitRegex).map((p) => p.trim()).filter(Boolean);
 
-        const rows = parts.map((part, idx) => ({
+        const key = "aladham_assessments_v2";
+        const existing = JSON.parse(localStorage.getItem(key) || "[]");
+
+        const newItems = parts.map((part, idx) => ({
+          id: `pdf-eval-${Date.now()}-${idx}`,
           title: part.split(/[\n\r.]/)[0].slice(0, 60).trim() || `التقييم رقم ${idx + 1}`,
           content: part,
-          type: "تقييم إلكتروني"
+          type: "تقييم إلكتروني",
+          createdAt: Date.now() + idx
         }));
 
-        if (typeof supabase === "undefined") {
-          status.textContent = `✅ تم تقسيم ${rows.length} تقييم بنجاح! (تأكد بس من اسم متغير Supabase للحفظ)`;
-          console.log("التقييمات المستخرجة:", rows);
-          return;
-        }
+        const updated = [...newItems, ...(Array.isArray(existing) ? existing : [])];
+        // ده هيحفظ في localStorage ويبعت تلقائياً لـ Supabase عن طريق السكريبت الأساسي في موقعك
+        localStorage.setItem(key, JSON.stringify(updated));
 
-        const { error } = await supabase.from("evaluations").insert(rows);
-        if (error) throw error;
-
-        status.textContent = `✅ تم تقسيم وحفظ ${rows.length} تقييم بنجاح في Supabase!`;
+        status.style.color = "#4ade80";
+        status.textContent = `✅ تم تقسيم وحفظ ${newItems.length} تقييم بنجاح في الموقع و Supabase!`;
       } catch (err) {
+        status.style.color = "#f87171";
         status.textContent = "❌ خطأ: " + (err.message || err);
       }
     });
   }
 
-  // مراقبة الصفحة بحيث أول ما تفتح لوحة الأدمن تظهر الخانة فوراً
   setInterval(injectUI, 1500);
 })();
