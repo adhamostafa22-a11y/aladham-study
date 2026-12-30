@@ -1563,8 +1563,8 @@ try {
         }
 
         // تجاهل صفحة الغلاف الأولى لو فيها نص قليل
-        const startIdx = pages.length > 2 && pages[0].text.length < 300 ? 1 : 0;
-        const contentPages = pages.slice(startIdx);
+      const startIdx = pages.length > 3 ? 2 : 0;
+  const contentPages = pages.slice(startIdx);
 
         // 2) تجميع كل صفحة كفترة، أو كل 3 فترات في تقييم مستقل
         // (كل 3 فترات = تقييم واحد مستقل)
