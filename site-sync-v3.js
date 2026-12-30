@@ -1547,74 +1547,60 @@ if (document.readyState === "loading") {
 
 try {
         status.style.color = "#93c5fd";
-        status.textContent = "⏳ جاري قراءة الملف وتجميع كل 3 فترات واستخراج الأسئلة...";
+        status.textContent = "⏳ جاري قراءة الملف وتقسيم كل 3 فترات في تقييم مستقل...";
         const arrayBuffer = await file.arrayBuffer();
         const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
 
-        let fullText = "";
+        // 1) قراءة كل صفحة لوحدها وتنظيف المسافات
+        const pages = [];
         for (let i = 1; i <= pdf.numPages; i++) {
           const page = await pdf.getPage(i);
           const content = await page.getTextContent();
-          const pageText = content.items.map((item) => item.str).join(" ");
-          fullText += "\n" + pageText;
-        }
-
-   // 1) تقسيم مرن على أي "فترة" أو "أداء" أو "تقييم"، ولو مالقاش يقسم كل صفحتين
-        const periodRegex = /(?=(?:الفترة|الفتره|فترة|فتره|الأداء\s*الصفي|الاداء\s*الصفي|الأداء\s*المنزلي|الاداء\s*المنزلي|التقييم\s*الأسبوعي|التقييم\s*الاسبوعي|التدريب\s*الشهري))/g;
-        let rawPeriods = fullText
-          .split(periodRegex)
-          .slice(1)
-          .map((p) => p.trim())
-          .filter((p) => p.length > 40);
-
-        // خطة بديلة: لو الخط العربي في الـ PDF مش واضح للبحث، يقسم الملف كل صفحتين كـ "فترة" تلقائياً
-        if (rawPeriods.length === 0) {
-          rawPeriods = [];
-          for (let i = 1; i <= pdf.numPages; i += 2) {
-            const p1 = await pdf.getPage(i);
-            const t1 = (await p1.getTextContent()).items.map((it) => it.str).join(" ");
-            let combined = t1;
-            if (i + 1 <= pdf.numPages) {
-              const p2 = await pdf.getPage(i + 1);
-              const t2 = (await p2.getTextContent()).items.map((it) => it.str).join(" ");
-              combined += "\n" + t2;
-            }
-            if (combined.trim().length > 40) {
-              rawPeriods.push(combined.trim());
-            }
+          const pageText = content.items.map((item) => item.str).join(" ").replace(/\s+/g, " ").trim();
+          if (pageText.length > 30) {
+            pages.push({ pageNum: i, text: pageText });
           }
         }
-        // 2) تجميع كل 3 فترات مع بعض في "تقييم" واحد
-        const assessmentGroups = [];
-        for (let i = 0; i < rawPeriods.length; i += 3) {
-          assessmentGroups.push(rawPeriods.slice(i, i + 3).join("\n\n"));
-        }
 
-        // دالة فصل النص لأسئلة واختيارات (أ، ب، ج، د)
-        function parseQuestions(blockText) {
+        // تجاهل صفحة الغلاف الأولى لو فيها نص قليل
+        const startIdx = pages.length > 2 && pages[0].text.length < 300 ? 1 : 0;
+        const contentPages = pages.slice(startIdx);
+
+        // 2) تجميع كل صفحة كفترة، أو كل 3 فترات في تقييم مستقل
+        // (كل 3 فترات = تقييم واحد مستقل)
+        const periodNames = ["الفترة الأولى", "الفترة الثانية", "الفترة الثالثة"];
+        const periodsPerEval = 3;
+        const newItems = [];
+        const key = "aladham_assessments_v2";
+        const existing = JSON.parse(localStorage.getItem(key) || "[]");
+        const now = Date.now();
+
+        // دالة استخراج الأسئلة والاختيارات بدون قطع الكلمات
+        function parseQuestions(blockText, labelPrefix) {
           const qSplits = blockText
-            .split(/(?=(?:\b\d+\s*[-.)]|س\s*\d+\s*[:\-]))/g)
+            .split(/(?=(?:س\s*\d+\s*[:\-]|(?:\b\d+\s*[-.)]\s)))/g)
             .map((q) => q.trim())
             .filter((q) => q.length > 15);
 
           const questions = [];
 
           for (const qBlock of qSplits) {
-            const optA = qBlock.match(/(?:^|\s)[أا]\s*[-.)]\s*([^بجدم\n]+)/);
-            const optB = qBlock.match(/(?:^|\s)ب\s*[-.)]\s*([^جد\n]+)/);
-            const optC = qBlock.match(/(?:^|\s)ج\s*[-.)]\s*([^د\n]+)/);
-            const optD = qBlock.match(/(?:^|\s)د\s*[-.)]\s*([^\n]+)/);
+            // تقسيم الاختيارات بناءً على علامة (أ- / ب- / ج- / د-) وليس الحروف داخل الكلمات!
+            const optMatchA = qBlock.match(/(?:^|\s)[أاإ]\s*[-.)]\s*([\s\S]*?)(?=(?:\s+ب\s*[-.)])|$)/);
+            const optMatchB = qBlock.match(/(?:^|\s)ب\s*[-.)]\s*([\s\S]*?)(?=(?:\s+ج\s*[-.)])|$)/);
+            const optMatchC = qBlock.match(/(?:^|\s)ج\s*[-.)]\s*([\s\S]*?)(?=(?:\s+د\s*[-.)])|$)/);
+            const optMatchD = qBlock.match(/(?:^|\s)د\s*[-.)]\s*([\s\S]*?)$/);
 
-            if (optA && optB) {
-              const titleOnly = qBlock.split(/(?:^|\s)[أا]\s*[-.)]/)[0].trim().slice(0, 350);
+            if (optMatchA && optMatchB) {
+              const titleOnly = qBlock.split(/(?:^|\s)[أاإ]\s*[-.)]/)[0].trim().slice(0, 400);
               questions.push({
-                title: titleOnly || qBlock.slice(0, 200),
+                title: `${labelPrefix} ${titleOnly || qBlock.slice(0, 200)}`,
                 correct: "A",
                 options: [
-                  { val: "A", text: optA[1].trim().slice(0, 120) },
-                  { val: "B", text: optB[1].trim().slice(0, 120) },
-                  { val: "C", text: optC ? optC[1].trim().slice(0, 120) : "لا يوجد" },
-                  { val: "D", text: optD ? optD[1].trim().slice(0, 120) : "لا يوجد" }
+                  { val: "A", text: optMatchA[1].trim().slice(0, 180) || "—" },
+                  { val: "B", text: optMatchB[1].trim().slice(0, 180) || "—" },
+                  { val: "C", text: optMatchC ? optMatchC[1].trim().slice(0, 180) : "لا يوجد" },
+                  { val: "D", text: optMatchD ? optMatchD[1].trim().slice(0, 180) : "لا يوجد" }
                 ],
                 explanation: ""
               });
@@ -1623,7 +1609,7 @@ try {
 
           if (questions.length === 0) {
             questions.push({
-              title: blockText.slice(0, 1200),
+              title: `${labelPrefix} ${blockText.slice(0, 1000)}`,
               correct: "A",
               options: [
                 { val: "A", text: "تمت مراجعة الفترة" },
@@ -1638,39 +1624,44 @@ try {
           return questions;
         }
 
-        const key = "aladham_assessments_v2";
-        const existing = JSON.parse(localStorage.getItem(key) || "[]");
-        const now = Date.now();
+        // إنشاء تقييم مستقل لكل 3 فترات (كل 3 صفحات/فترات = تقييم 1، اللي بعدهم = تقييم 2...)
+        let evalNum = 1;
+        for (let i = 0; i < contentPages.length; i += periodsPerEval) {
+          const groupPages = contentPages.slice(i, i + periodsPerEval);
+          let evalQuestions = [];
 
-        // 3) إنشاء التقييمات بنفس الـ Schema الأصلي للموقع
-        const newItems = assessmentGroups.map((groupText, idx) => {
-          const evalNum = idx + 1;
-          return {
-            id: `ass-${now + idx}`,
+          groupPages.forEach((pg, pIdx) => {
+            const pName = periodNames[pIdx] || `الفترة ${pIdx + 1}`;
+            const labelPrefix = `[تقييم ${evalNum} — ${pName}]`;
+            const parsed = parseQuestions(pg.text, labelPrefix);
+            evalQuestions = evalQuestions.concat(parsed);
+          });
+
+          newItems.push({
+            id: `ass-${now + evalNum}`,
             grade: "grade2",
             scope: "common",
-            title: `تقييم ${evalNum} — التاريخ الوطني`,
+            title: `تقييم ${evalNum} — التاريخ الوطني (الفترات 1-3)`,
             track: "track_eng",
             category: "m2",
-            createdAt: now + idx,
-            questions: parseQuestions(groupText),
+            createdAt: now + evalNum,
+            questions: evalQuestions,
             subjectKey: "history",
             subjectName: "التاريخ الوطني",
             lessonNumber: evalNum
-          };
-        });
+          });
+
+          evalNum++;
+        }
 
         const updated = [...newItems, ...(Array.isArray(existing) ? existing : [])];
         localStorage.setItem(key, JSON.stringify(updated));
 
         status.style.color = "#4ade80";
-        status.textContent = `✅ تم تجميع ${rawPeriods.length} فترة في ${newItems.length} تقييم إلكتروني بنجاح!`;
-  } catch (err) {
+        status.textContent = `✅ تم تقسيم ${contentPages.length} صفحة إلى ${newItems.length} تقييم مستقل بنجاح!`;
+      } catch (err) {
         status.style.color = "#f87171";
         status.textContent = "❌ خطأ: " + (err.message || err);
       }
-    });
-  }
-
 setInterval(injectUI, 1500);
 })();
