@@ -1559,14 +1559,31 @@ try {
           fullText += "\n" + pageText;
         }
 
-        // 1) تقسيم الملف على بدايات كل "فترة" (الأولى / الثانية / الثالثة) وتجاهل المقدمة
-        const periodRegex = /(?=(?:الفترة\s*(?:الأولى|الاولى|الثانية|الثانيه|الثالثة|الثالثه)))/g;
-        const rawPeriods = fullText
+   // 1) تقسيم مرن على أي "فترة" أو "أداء" أو "تقييم"، ولو مالقاش يقسم كل صفحتين
+        const periodRegex = /(?=(?:الفترة|الفتره|فترة|فتره|الأداء\s*الصفي|الاداء\s*الصفي|الأداء\s*المنزلي|الاداء\s*المنزلي|التقييم\s*الأسبوعي|التقييم\s*الاسبوعي|التدريب\s*الشهري))/g;
+        let rawPeriods = fullText
           .split(periodRegex)
           .slice(1)
           .map((p) => p.trim())
           .filter((p) => p.length > 40);
 
+        // خطة بديلة: لو الخط العربي في الـ PDF مش واضح للبحث، يقسم الملف كل صفحتين كـ "فترة" تلقائياً
+        if (rawPeriods.length === 0) {
+          rawPeriods = [];
+          for (let i = 1; i <= pdf.numPages; i += 2) {
+            const p1 = await pdf.getPage(i);
+            const t1 = (await p1.getTextContent()).items.map((it) => it.str).join(" ");
+            let combined = t1;
+            if (i + 1 <= pdf.numPages) {
+              const p2 = await pdf.getPage(i + 1);
+              const t2 = (await p2.getTextContent()).items.map((it) => it.str).join(" ");
+              combined += "\n" + t2;
+            }
+            if (combined.trim().length > 40) {
+              rawPeriods.push(combined.trim());
+            }
+          }
+        }
         // 2) تجميع كل 3 فترات مع بعض في "تقييم" واحد
         const assessmentGroups = [];
         for (let i = 0; i < rawPeriods.length; i += 3) {
