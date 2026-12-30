@@ -1160,58 +1160,50 @@ async function fetchTeacherYouTubeVideos(channelUrlOrId, meta = {}) {
   const input = String(channelUrlOrId || "").trim();
   if (!input) throw new Error("من فضلك أدخل لينك قناة المدرس أو قائمة التشغيل");
 
+
+const YT_API_KEY = "AIzaSyAMV3jpWtqWGEY5e1zroNZfjkg6N5tiszs";
+
   // 1. تحديد هل الرابط Playlist ولا Channel ID
-  let feedUrl = "";
   const playlistMatch = input.match(/[?&]list=([a-zA-Z0-9_-]+)/);
   const channelIdMatch = input.match(/channel\/(UC[a-zA-Z0-9_-]+)/);
 
+  let targetPlaylistId = "";
   if (playlistMatch && playlistMatch[1]) {
-    feedUrl = `https://www.youtube.com/feeds/videos.xml?playlist_id=${playlistMatch[1]}`;
+    targetPlaylistId = playlistMatch[1];
   } else if (channelIdMatch && channelIdMatch[1]) {
-    feedUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${channelIdMatch[1]}`;
+    targetPlaylistId = "UU" + channelIdMatch[1].slice(2);
   } else if (/^UC[a-zA-Z0-9_-]+$/.test(input)) {
-    feedUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${input}`;
-  }else {
+    targetPlaylistId = "UU" + input.slice(2);
+  } else {
     throw new Error(
       "استخدم رابط قناة بصيغة youtube.com/channel/UC... أو رابط Playlist بصيغة youtube.com/playlist?list=..."
     );
   }
 
-  // 2. جلب الفيديوهات من يوتيوب مباشرةً عبر بدائل CORS (لتفادي خطأ 429)
+  // 2. جلب الفيديوهات مباشرةً من YouTube Data API v3 (بدون حد الـ 10 أو 15 فيديو)
   let items = [];
-  try {
-    const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(feedUrl)}`;
-    const res = await fetch(proxyUrl);
-    if (!res.ok) throw new Error("allorigins failed");
-    const xmlText = await res.text();
-    const doc = new DOMParser().parseFromString(xmlText, "text/xml");
-    const entries = Array.from(doc.querySelectorAll("entry"));
-    if (entries.length === 0) throw new Error("no entries");
-    items = entries.map((entry) => {
-      const videoId = entry.querySelector("videoId")?.textContent || "";
-      const title = entry.querySelector("title")?.textContent || "بدون عنوان";
-      const published = entry.querySelector("published")?.textContent || new Date().toISOString();
-      const link = entry.querySelector("link")?.getAttribute("href") || `https://www.youtube.com/watch?v=${videoId}`;
-      return {
-        guid: `yt:video:${videoId}`,
-        title,
-        link,
-        thumbnail: `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`,
-        pubDate: published,
-      };
-    });
-  } catch {
-    // بديل احتياطي: rss2json لو allorigins فشل
-    const apiUrl = `https://api.rss2json.com/v1/api.json?count=100&rss_url=${encodeURIComponent(feedUrl)}`;
-    const res = await fetch(apiUrl);
-    if (!res.ok) throw new Error("فشل الاتصال بيوتيوب حالياً، جرب بعد شوية");
-    const data = await res.json();
-    if (data.status !== "ok" || !Array.isArray(data.items)) {
-      throw new Error("ملقتش فيديوهات في الرابط ده");
+  let pageToken = "";
+  do {
+    const api = `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&maxResults=50&playlistId=${targetPlaylistId}&key=${YT_API_KEY}${pageToken ? `&pageToken=${pageToken}` : ""}`;
+    const res = await fetch(api);
+    if (!res.ok) {
+      throw new Error("فشل الاتصال بـ YouTube API، تأكد من الرابط أو تفعيل الـ API");
     }
-    items = data.items;
-  }
-
+    const data = await res.json();
+    for (const entry of data.items || []) {
+      const s = entry.snippet;
+      const vid = s?.resourceId?.videoId;
+      if (!vid || s.title === "Private video" || s.title === "Deleted video") continue;
+      items.push({
+        guid: `yt:video:${vid}`,
+        title: s.title || "بدون عنوان",
+        link: `https://www.youtube.com/watch?v=${vid}`,
+        thumbnail: s.thumbnails?.high?.url || `https://img.youtube.com/vi/${vid}/hqdefault.jpg`,
+        pubDate: s.publishedAt || new Date().toISOString(),
+      });
+    }
+    pageToken = data.nextPageToken || "";
+  } while (pageToken && items.length < 500);
 // 3. تجهيز الفيديوهات بنفس شكل الدروس عندك في الموقع
   let rawFilter = String(filter || "").trim();
 
