@@ -1497,3 +1497,94 @@ if (document.readyState === "loading") {
   injectYouTubeFormInsideAdmin();
 }
 })();
+// === إضافة أداة رفع وتقسيم ملفات التقييمات PDF تلقائياً ===
+(function initPdfEvalTool() {
+  // 1. تحميل مكتبة PDF.js تلقائياً من غير ما نلمس ملف الـ HTML الكبير
+  if (!window.pdfjsLib) {
+    const s = document.createElement("script");
+    s.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
+    document.head.appendChild(s);
+  }
+
+  // 2. حقن خانة رفع الـ PDF جوه لوحة الأدمن تلقائياً
+  function injectUI() {
+    if (document.getElementById("pdfEvalBox")) return;
+
+    // البحث عن زرار جلب الفيديوهات عشان نحط الخانة تحته مباشرة
+    const targetBtn = Array.from(document.querySelectorAll("button"))
+      .find((b) => b.textContent.includes("جلب وحفظ الفيديوهات"));
+
+    if (!targetBtn) return; // لوحة الأدمن لسه مقفولة
+
+    const box = document.createElement("div");
+    box.id = "pdfEvalBox";
+    box.style.cssText = "margin-top: 20px; padding: 14px; border: 1px dashed #3b82f6; border-radius: 10px; background: rgba(59,130,246,0.06); text-align: right;";
+    box.innerHTML = `
+      <label style="display:block; margin-bottom:8px; font-weight:bold; color:#e5e7eb;">
+        📄 رفع ملف تقييمات PDF (تقييم واحد أو كتاب كامل 12 تقييم)
+      </label>
+      <input type="file" id="pdfEvalInput" accept=".pdf" style="display:block; margin-bottom:10px; color:#fff;" />
+      <button type="button" id="btnParsePdf" style="width:100%; padding:10px 16px; background:#2563eb; color:#fff; border:none; border-radius:8px; cursor:pointer; font-weight:bold;">
+        تقسيم وحفظ التقييمات في Supabase
+      </button>
+      <p id="pdfStatus" style="margin-top:8px; font-size:13px; color:#93c5fd;"></p>
+    `;
+
+    targetBtn.parentElement.appendChild(box);
+
+    // 3. تشغيل التقسيم والحفظ عند الضغط على الزرار
+    const btn = document.getElementById("btnParsePdf");
+    const input = document.getElementById("pdfEvalInput");
+    const status = document.getElementById("pdfStatus");
+
+    btn.addEventListener("click", async () => {
+      const file = input.files?.[0];
+      if (!file) {
+        status.textContent = "⚠️ اختار ملف PDF الأول!";
+        return;
+      }
+      if (!window.pdfjsLib) {
+        status.textContent = "⏳ المكتبة لسه بتحمّل، استنى ثانيتين وجرب تاني.";
+        return;
+      }
+
+      try {
+        status.textContent = "⏳ جاري قراءة الملف وتقسيم التقييمات...";
+        const arrayBuffer = await file.arrayBuffer();
+        const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+
+        let fullText = "";
+        for (let i = 1; i <= pdf.numPages; i++) {
+          const page = await pdf.getPage(i);
+          const content = await page.getTextContent();
+          fullText += "\n" + content.items.map((item) => item.str).join(" ");
+        }
+
+        const splitRegex = /(?=(?:التقييم|الأسبوع|اختبار)\s*(?:الأول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|الحادي عشر|الثاني عشر|\d+))/g;
+        const parts = fullText.split(splitRegex).map((p) => p.trim()).filter(Boolean);
+
+        const rows = parts.map((part, idx) => ({
+          title: part.split(/[\n\r.]/)[0].slice(0, 60).trim() || `التقييم رقم ${idx + 1}`,
+          content: part,
+          type: "تقييم إلكتروني"
+        }));
+
+        if (typeof supabase === "undefined") {
+          status.textContent = `✅ تم تقسيم ${rows.length} تقييم بنجاح! (تأكد بس من اسم متغير Supabase للحفظ)`;
+          console.log("التقييمات المستخرجة:", rows);
+          return;
+        }
+
+        const { error } = await supabase.from("evaluations").insert(rows);
+        if (error) throw error;
+
+        status.textContent = `✅ تم تقسيم وحفظ ${rows.length} تقييم بنجاح في Supabase!`;
+      } catch (err) {
+        status.textContent = "❌ خطأ: " + (err.message || err);
+      }
+    });
+  }
+
+  // مراقبة الصفحة بحيث أول ما تفتح لوحة الأدمن تظهر الخانة فوراً
+  setInterval(injectUI, 1500);
+})();
