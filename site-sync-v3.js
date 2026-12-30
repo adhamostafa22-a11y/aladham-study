@@ -1544,9 +1544,10 @@ if (document.readyState === "loading") {
         return;
       }
 
-      try {
+
+try {
         status.style.color = "#93c5fd";
-        status.textContent = "⏳ جاري قراءة الملف وتقسيم التقييمات...";
+        status.textContent = "⏳ جاري قراءة الملف وتجميع كل 3 فترات واستخراج الأسئلة...";
         const arrayBuffer = await file.arrayBuffer();
         const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
 
@@ -1554,45 +1555,91 @@ if (document.readyState === "loading") {
         for (let i = 1; i <= pdf.numPages; i++) {
           const page = await pdf.getPage(i);
           const content = await page.getTextContent();
-          fullText += "\n" + content.items.map((item) => item.str).join(" ");
+          const pageText = content.items.map((item) => item.str).join(" ");
+          fullText += "\n" + pageText;
         }
 
- // تقسيم على عناوين التقييم الأسبوعي والتدريب الشهري، وتجاهل المقدمة اللي قبل أول تقييم
-        const splitRegex = /(?=(?:الفترة الثالثة\s*:\s*التقييم الأسبوعي|التقييم الأسبوعي|التدريب الشهري))/g;
-        const rawParts = fullText.split(splitRegex);
-        const parts = rawParts
-          .slice(1) // يتجاهل الغلاف والمقدمة تماماً!
+        // 1) تقسيم الملف على بدايات كل "فترة" (الأولى / الثانية / الثالثة) وتجاهل المقدمة
+        const periodRegex = /(?=(?:الفترة\s*(?:الأولى|الاولى|الثانية|الثانيه|الثالثة|الثالثه)))/g;
+        const rawPeriods = fullText
+          .split(periodRegex)
+          .slice(1)
           .map((p) => p.trim())
-          .filter((p) => p.length > 50);    
-        // إنشاء العناصر بنفس الـ Schema الأصلي للموقع بالملي
-        const newItems = parts.map((part, idx) => {
-          const cleanTitle = part.split(/[\n\r.]/)[0].slice(0, 60).trim() || `تقييم ${idx + 1} — التاريخ الوطني`;
-          const snippet = part.slice(0, 1500); // حد آمن عشان Supabase والمتصفح يفضلوا سريعين
+          .filter((p) => p.length > 40);
 
+        // 2) تجميع كل 3 فترات مع بعض في "تقييم" واحد
+        const assessmentGroups = [];
+        for (let i = 0; i < rawPeriods.length; i += 3) {
+          assessmentGroups.push(rawPeriods.slice(i, i + 3).join("\n\n"));
+        }
+
+        // دالة فصل النص لأسئلة واختيارات (أ، ب، ج، د)
+        function parseQuestions(blockText) {
+          const qSplits = blockText
+            .split(/(?=(?:\b\d+\s*[-.)]|س\s*\d+\s*[:\-]))/g)
+            .map((q) => q.trim())
+            .filter((q) => q.length > 15);
+
+          const questions = [];
+
+          for (const qBlock of qSplits) {
+            const optA = qBlock.match(/(?:^|\s)[أا]\s*[-.)]\s*([^بجدم\n]+)/);
+            const optB = qBlock.match(/(?:^|\s)ب\s*[-.)]\s*([^جد\n]+)/);
+            const optC = qBlock.match(/(?:^|\s)ج\s*[-.)]\s*([^د\n]+)/);
+            const optD = qBlock.match(/(?:^|\s)د\s*[-.)]\s*([^\n]+)/);
+
+            if (optA && optB) {
+              const titleOnly = qBlock.split(/(?:^|\s)[أا]\s*[-.)]/)[0].trim().slice(0, 350);
+              questions.push({
+                title: titleOnly || qBlock.slice(0, 200),
+                correct: "A",
+                options: [
+                  { val: "A", text: optA[1].trim().slice(0, 120) },
+                  { val: "B", text: optB[1].trim().slice(0, 120) },
+                  { val: "C", text: optC ? optC[1].trim().slice(0, 120) : "لا يوجد" },
+                  { val: "D", text: optD ? optD[1].trim().slice(0, 120) : "لا يوجد" }
+                ],
+                explanation: ""
+              });
+            }
+          }
+
+          if (questions.length === 0) {
+            questions.push({
+              title: blockText.slice(0, 1200),
+              correct: "A",
+              options: [
+                { val: "A", text: "تمت مراجعة الفترة" },
+                { val: "B", text: "يحتاج مراجعة" },
+                { val: "C", text: "غير مكتمل" },
+                { val: "D", text: "تأجيل" }
+              ],
+              explanation: ""
+            });
+          }
+
+          return questions;
+        }
+
+        const key = "aladham_assessments_v2";
+        const existing = JSON.parse(localStorage.getItem(key) || "[]");
+        const now = Date.now();
+
+        // 3) إنشاء التقييمات بنفس الـ Schema الأصلي للموقع
+        const newItems = assessmentGroups.map((groupText, idx) => {
+          const evalNum = idx + 1;
           return {
             id: `ass-${now + idx}`,
             grade: "grade2",
             scope: "common",
-            title: cleanTitle,
+            title: `تقييم ${evalNum} — التاريخ الوطني`,
             track: "track_eng",
             category: "m2",
             createdAt: now + idx,
-            questions: [
-              {
-                title: snippet,
-                correct: "A",
-                options: [
-                  { val: "A", text: "تمت مراجعة التقييم" },
-                  { val: "B", text: "يحتاج مراجعة" },
-                  { val: "C", text: "غير مكتمل" },
-                  { val: "D", text: "تأجيل" }
-                ],
-                explanation: ""
-              }
-            ],
+            questions: parseQuestions(groupText),
             subjectKey: "history",
             subjectName: "التاريخ الوطني",
-            lessonNumber: idx + 1
+            lessonNumber: evalNum
           };
         });
 
@@ -1600,13 +1647,10 @@ if (document.readyState === "loading") {
         localStorage.setItem(key, JSON.stringify(updated));
 
         status.style.color = "#4ade80";
-        status.textContent = `✅ تم تقسيم وحفظ ${newItems.length} تقييم بنجاح وبشكل متوافق 100%!`;
+        status.textContent = `✅ تم تجميع ${rawPeriods.length} فترة في ${newItems.length} تقييم إلكتروني بنجاح!`;
       } catch (err) {
         status.style.color = "#f87171";
         status.textContent = "❌ خطأ: " + (err.message || err);
       }
-    });
-  }
-
   setInterval(injectUI, 1500);
 })();
