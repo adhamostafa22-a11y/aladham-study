@@ -1648,9 +1648,12 @@ try {
 
         status.style.color = "#4ade80";
         status.textContent = `✅ تم تجميع ${rawPeriods.length} فترة في ${newItems.length} تقييم إلكتروني بنجاح!`;
-      } catch (err) {
+  } catch (err) {
         status.style.color = "#f87171";
         status.textContent = "❌ خطأ: " + (err.message || err);
       }
+    });
+  }
+
   setInterval(injectUI, 1500);
 })();
