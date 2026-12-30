@@ -1787,3 +1787,148 @@ try {
 
   setInterval(injectHistoryUI, 1500);
 })();
+// === تتبّع وعرض سجل الطالب (المحاضرات + الامتحانات) في لوحة الأدمن ===
+(function initStudentActivityTracker() {
+  const STUDENTS_KEY = "aladham_students_v2";
+  const ACTIVITY_KEY = "aladham_student_activity_v1";
+
+  function readJson(key, fallback) {
+    try {
+      const val = JSON.parse(localStorage.getItem(key) || "");
+      return val ?? fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  // دالة عامة تناديها لما الطالب يشوف محاضرة
+  window.trackStudentLesson = function (studentEmail, lessonTitle) {
+    if (!studentEmail || !lessonTitle) return;
+    const key = String(studentEmail).toLowerCase();
+    const all = readJson(ACTIVITY_KEY, {});
+    all[key] ||= { lessons: [], exams: [] };
+    if (!all[key].lessons.some((l) => l.title === lessonTitle)) {
+      all[key].lessons.unshift({
+        title: lessonTitle,
+        date: new Date().toLocaleString("ar-EG"),
+      });
+      localStorage.setItem(ACTIVITY_KEY, JSON.stringify(all));
+    }
+  };
+
+  // دالة عامة تناديها لما الطالب يدخل/يخلص امتحان
+  window.trackStudentExam = function (studentEmail, examTitle, score = "") {
+    if (!studentEmail || !examTitle) return;
+    const key = String(studentEmail).toLowerCase();
+    const all = readJson(ACTIVITY_KEY, {});
+    all[key] ||= { lessons: [], exams: [] };
+    all[key].exams.unshift({
+      title: examTitle,
+      score: score !== "" ? String(score) : "تم الدخول",
+      date: new Date().toLocaleString("ar-EG"),
+    });
+    localStorage.setItem(ACTIVITY_KEY, JSON.stringify(all));
+  };
+
+  function renderStudentsList() {
+    const listEl = document.getElementById("aladham-students-list");
+    if (!listEl) return;
+
+    const students = readJson(STUDENTS_KEY, {});
+    const activity = readJson(ACTIVITY_KEY, {});
+    const entries = Object.entries(students);
+
+    if (entries.length === 0) {
+      listEl.innerHTML = `<p style="margin:0;font-size:13px;color:#94a3b8;">مفيش طلاب مسجلين حالياً على هذا الجهاز.</p>`;
+      return;
+    }
+
+    listEl.innerHTML = entries
+      .map(([key, st]) => {
+        const email = String(st?.email || key).toLowerCase();
+        const name = String(st?.name || "طالب بدون اسم");
+        const grade = String(st?.grade || "—");
+        const act = activity[email] || { lessons: [], exams: [] };
+
+        const lessonsHtml = act.lessons.length
+          ? act.lessons
+              .slice(0, 5)
+              .map((l) => `<li>🎬 ${l.title} <span style="opacity:.6">(${l.date})</span></li>`)
+              .join("")
+          : `<li style="opacity:.6">لم يشاهد محاضرات بعد</li>`;
+
+        const examsHtml = act.exams.length
+          ? act.exams
+              .slice(0, 5)
+              .map((ex) => `<li>📝 ${ex.title} — <strong>${ex.score}</strong> <span style="opacity:.6">(${ex.date})</span></li>`)
+              .join("")
+          : `<li style="opacity:.6">لم يدخل امتحانات بعد</li>`;
+
+        return `
+          <div style="padding:12px;background:#1e293b;border:1px solid #334155;border-radius:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+              <div>
+                <div style="font-size:14px;font-weight:bold;color:#f8fafc;">${name} <span style="font-size:11px;color:#94a3b8;">(${grade})</span></div>
+                <div style="font-size:12px;color:#cbd5e1;direction:ltr;text-align:right;">${email}</div>
+              </div>
+              <button type="button" data-del-student="${key}" style="background:#dc2626;color:#fff;border:none;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:bold;cursor:pointer;">
+                مسح
+              </button>
+            </div>
+            <div style="margin-top:10px;padding-top:8px;border-top:1px solid #334155;font-size:12px;color:#e2e8f0;">
+              <div style="color:#38bdf8;font-weight:bold;margin-bottom:4px;">المحاضرات المشاهَدة (${act.lessons.length}):</div>
+              <ul style="margin:0 0 8px;padding-right:18px;line-height:1.7;">${lessonsHtml}</ul>
+              <div style="color:#fbbf24;font-weight:bold;margin-bottom:4px;">الامتحانات (${act.exams.length}):</div>
+              <ul style="margin:0;padding-right:18px;line-height:1.7;">${examsHtml}</ul>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    listEl.querySelectorAll("button[data-del-student]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const targetKey = btn.getAttribute("data-del-student");
+        if (!confirm(`متأكد إنك عاوز تمسح الطالب (${targetKey})؟`)) return;
+        const current = readJson(STUDENTS_KEY, {});
+        delete current[targetKey];
+        localStorage.setItem(STUDENTS_KEY, JSON.stringify(current));
+        renderStudentsList();
+      });
+    });
+  }
+
+  function injectStudentsUI() {
+    if (document.getElementById("aladham-students-manager-box")) return;
+    if (!window.aladhamSync?.isAdminAuthenticated?.()) return;
+
+    const anchor =
+      document.getElementById("aladham-notif-history-box") ||
+      document.getElementById("pdfEvalBox") ||
+      document.getElementById("yt-admin-inline-card");
+    if (!anchor) return;
+
+    const box = document.createElement("div");
+    box.id = "aladham-students-manager-box";
+    box.dir = "rtl";
+    box.style.cssText =
+      "margin-top:16px;padding:16px;border:1px solid #38bdf8;border-radius:14px;background:#0f172a;color:#f8fafc;font-family:inherit;";
+    box.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;">
+        <h4 style="margin:0;font-size:15px;font-weight:bold;color:#38bdf8;">👥 إدارة الطلاب وسجل النشاط</h4>
+        <button type="button" id="aladham-students-refresh-btn" style="background:#334155;color:#fff;border:none;border-radius:8px;padding:5px 10px;font-size:12px;cursor:pointer;">تحديث</button>
+      </div>
+      <div id="aladham-students-list" style="display:flex;flex-direction:column;gap:10px;max-height:360px;overflow-y:auto;"></div>
+    `;
+
+    anchor.insertAdjacentElement("afterend", box);
+    document.getElementById("aladham-students-refresh-btn")?.addEventListener("click", renderStudentsList);
+    renderStudentsList();
+  }
+
+  window.addEventListener("storage", (e) => {
+    if (e.key === STUDENTS_KEY || e.key === ACTIVITY_KEY) renderStudentsList();
+  });
+
+  setInterval(injectStudentsUI, 1500);
+})();
