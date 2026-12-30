@@ -1168,26 +1168,55 @@ async function fetchTeacherYouTubeVideos(channelUrlOrId, meta = {}) {
   if (playlistMatch && playlistMatch[1]) {
     feedUrl = `https://www.youtube.com/feeds/videos.xml?playlist_id=${playlistMatch[1]}`;
   } else if (channelIdMatch && channelIdMatch[1]) {
-    const uploadsId = "UU" + channelIdMatch[1].slice(2);
-    feedUrl = `https://www.youtube.com/feeds/videos.xml?playlist_id=${uploadsId}`;
+    feedUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${channelIdMatch[1]}`;
   } else if (/^UC[a-zA-Z0-9_-]+$/.test(input)) {
-    const uploadsId = "UU" + input.slice(2);
-    feedUrl = `https://www.youtube.com/feeds/videos.xml?playlist_id=${uploadsId}`;
-  } else {
+    feedUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${input}`;
+  }else {
     throw new Error(
       "استخدم رابط قناة بصيغة youtube.com/channel/UC... أو رابط Playlist بصيغة youtube.com/playlist?list=..."
     );
   }
 
-  // 2. جلب الفيديوهات وتحويل XML إلى JSON باستخدام rss2json المجاني
-  const apiUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(feedUrl)}`;
-  const res = await fetch(apiUrl);
-  if (!res.ok) throw new Error("فشل الاتصال بيوتيوب، تأكد من الرابط وجرب تاني");
-
-  const data = await res.json();
-  if (data.status !== "ok" || !Array.isArray(data.items)) {
-    throw new Error("ملقتش فيديوهات في الرابط ده");
+  // 2. جلب الفيديوهات من يوتيوب مباشرةً عبر بدائل CORS (لتفادي خطأ 429)
+  let items = [];
+  try {
+    const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(feedUrl)}`;
+    const res = await fetch(proxyUrl);
+    if (!res.ok) throw new Error("allorigins failed");
+    const xmlText = await res.text();
+    const doc = new DOMParser().parseFromString(xmlText, "text/xml");
+    const entries = Array.from(doc.querySelectorAll("entry"));
+    if (entries.length === 0) throw new Error("no entries");
+    items = entries.map((entry) => {
+      const videoId = entry.querySelector("videoId")?.textContent || "";
+      const title = entry.querySelector("title")?.textContent || "بدون عنوان";
+      const published = entry.querySelector("published")?.textContent || new Date().toISOString();
+      const link = entry.querySelector("link")?.getAttribute("href") || `https://www.youtube.com/watch?v=${videoId}`;
+      return {
+        guid: `yt:video:${videoId}`,
+        title,
+        link,
+        thumbnail: `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`,
+        pubDate: published,
+      };
+    });
+  } catch {
+    // بديل احتياطي: rss2json لو allorigins فشل
+    const apiUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(feedUrl)}`;
+    const res = await fetch(apiUrl);
+    if (!res.ok) throw new Error("فشل الاتصال بيوتيوب حالياً، جرب بعد شوية");
+    const data = await res.json();
+    if (data.status !== "ok" || !Array.isArray(data.items)) {
+      throw new Error("ملقتش فيديوهات في الرابط ده");
+    }
+    items = data.items;
   }
+
+  // 3. تجهيز الفيديوهات بنفس شكل الدروس عندك في الموقع
+  const keyword = String(filter || "").trim().toLowerCase();
+  const filteredItems = keyword
+    ? items.filter((item) => String(item.title || "").toLowerCase().includes(keyword))
+    : items;
 
   // 3. تجهيز الفيديوهات بنفس شكل الدروس عندك في الموقع
   const keyword = String(filter || "").trim().toLowerCase();
