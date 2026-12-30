@@ -244,12 +244,21 @@
       console.error("Could not cache remote PDF:", error.message);
     }
   }
+ function showAdminEvent(event) {
+    if (!event?.event_type) return;
+    if (
+      event.event_type !== "student_registered" &&
+      event.event_type !== "qr_scanned" &&
+      event.event_type !== "cheat_detected"
+    ) {
+      return; // تجاهل أي حدث غير معروف عشان ما يتسجلش كغش بالغلط
+    }
 
-  function showAdminEvent(event) {
     const toast = document.createElement("div");
     toast.setAttribute("role", "alert");
     toast.style.cssText =
       "position:fixed;z-index:100001;top:80px;left:20px;max-width:min(380px,calc(100vw - 40px));padding:14px 16px;border:2px solid #ef4444;border-radius:14px;background:#450a0a;color:#fff;font:700 14px/1.7 Cairo,Arial,sans-serif;box-shadow:0 16px 50px #0008";
+
     if (event.event_type === "student_registered") {
       toast.textContent = `تسجيل طالب جديد: ${event.payload?.name || "طالب"} (${event.payload?.email || ""})`;
       toast.style.borderColor = "#22c55e";
@@ -261,6 +270,7 @@
     } else {
       toast.textContent = `تنبيه غش: ${event.payload?.studentName || "طالب"} — ${event.payload?.examTitle || "امتحان"} — ${event.payload?.source || ""}`;
     }
+
     document.body?.appendChild(toast);
     setTimeout(() => toast.remove(), 9000);
     try {
@@ -286,6 +296,7 @@
       console.error("Could not display admin activity notification.");
     }
   }
+
 
   function mergeAdminEvents(events) {
     let cheating = null;
@@ -322,7 +333,9 @@
         const key = String(event.payload.email || "").toLowerCase();
         if (key && !students[key]) students[key] = event.payload;
       }
-      if (!initialEventLoad && isAdminAuthenticated()) showAdminEvent(event);
+     const eventTime = new Date(event.created_at || 0).getTime();
+const isFresh = !isNaN(eventTime) && Date.now() - eventTime < 30000;
+if (!initialEventLoad && isFresh && isAdminAuthenticated()) showAdminEvent(event);
     }
     if (cheating) {
       nativeSetItem.call(localStorage, "aladham_cheating_v2", JSON.stringify(cheating));
