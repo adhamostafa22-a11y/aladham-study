@@ -1667,4 +1667,123 @@ try {
   }
 
   setInterval(injectUI, 1500);
-})();     
+})();
+// === إضافة أداة عرض ومسح سجل الإشعارات (مربوطة تلقائياً بـ Supabase) ===
+(function initNotificationsHistoryTool() {
+  const NOTIF_KEY = "aladham_notifications_v2";
+
+  function readNotifications() {
+    try {
+      const list = JSON.parse(localStorage.getItem(NOTIF_KEY) || "[]");
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function formatNotifDate(n) {
+    const raw = n?.ts || n?.createdAt || n?.date;
+    if (!raw) return "";
+    const d = new Date(Number(raw) || raw);
+    return isNaN(d.getTime()) ? String(raw) : d.toLocaleString("ar-EG");
+  }
+
+  function renderHistory() {
+    const listEl = document.getElementById("aladham-notif-history-list");
+    if (!listEl) return;
+
+    const items = readNotifications();
+    if (items.length === 0) {
+      listEl.innerHTML = `<p style="margin:0;font-size:13px;color:#94a3b8;">مفيش إشعارات محفوظة حالياً.</p>`;
+      return;
+    }
+
+    listEl.innerHTML = items
+      .map((n, idx) => {
+        const id = String(n?.id ?? idx);
+        const title = String(n?.title || n?.heading || "إشعار بدون عنوان");
+        const body = String(n?.body || n?.message || n?.text || "");
+        const dateStr = formatNotifDate(n);
+        const badge = n?.type === "global"
+          ? `<span style="font-size:10px;background:#1d4ed8;color:#fff;padding:2px 6px;border-radius:999px;">عام (لكل الطلبة)</span>`
+          : `<span style="font-size:10px;background:#475569;color:#fff;padding:2px 6px;border-radius:999px;">محلي</span>`;
+
+        return `
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:10px 12px;background:#1e293b;border:1px solid #334155;border-radius:10px;">
+            <div style="flex:1;min-width:0;">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
+                <strong style="font-size:13px;color:#f8fafc;">${title}</strong>
+                ${badge}
+              </div>
+              ${body ? `<div style="font-size:12px;color:#cbd5e1;line-height:1.6;">${body}</div>` : ""}
+              ${dateStr ? `<div style="font-size:11px;color:#64748b;margin-top:4px;">${dateStr}</div>` : ""}
+            </div>
+            <button type="button" data-del-notif="${id}" style="background:#dc2626;color:#fff;border:none;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:bold;cursor:pointer;white-space:nowrap;">
+              مسح
+            </button>
+          </div>
+        `;
+      })
+      .join("");
+
+    // ربط أزرار المسح الفردي
+    listEl.querySelectorAll("button[data-del-notif]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const targetId = btn.getAttribute("data-del-notif");
+        if (!confirm("متأكد إنك عاوز تمسح الإشعار ده؟ (لو عام هيتمسح من عند الطلبة كلهم)")) return;
+        const next = readNotifications().filter((n, idx) => String(n?.id ?? idx) !== targetId);
+        // الحفظ في localStorage يطلق المزامنة التلقائية مع Supabase فوراً
+        localStorage.setItem(NOTIF_KEY, JSON.stringify(next));
+        renderHistory();
+      });
+    });
+  }
+
+  function injectHistoryUI() {
+    if (document.getElementById("aladham-notif-history-box")) {
+      return;
+    }
+    // نظهر الأداة فقط لو الأدمن مسجّل دخول
+    if (!window.aladhamSync?.isAdminAuthenticated?.()) return;
+
+    // نضعها تحت أداة PDF أو تحت كارت اليوتيوب جوه لوحة الأدمن
+    const anchor =
+      document.getElementById("pdfEvalBox") ||
+      document.getElementById("yt-admin-inline-card");
+    if (!anchor) return;
+
+    const box = document.createElement("div");
+    box.id = "aladham-notif-history-box";
+    box.dir = "rtl";
+    box.style.cssText =
+      "margin-top:16px;padding:16px;border:1px solid #f59e0b;border-radius:14px;background:#0f172a;color:#f8fafc;font-family:inherit;";
+    box.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;">
+        <h4 style="margin:0;font-size:15px;font-weight:bold;color:#fbbf24;">🔔 سجل الإشعارات المرسلة (Supabase)</h4>
+        <div style="display:flex;gap:6px;">
+          <button type="button" id="aladham-notif-refresh-btn" style="background:#334155;color:#fff;border:none;border-radius:8px;padding:5px 10px;font-size:12px;cursor:pointer;">تحديث</button>
+          <button type="button" id="aladham-notif-clear-all-btn" style="background:#991b1b;color:#fff;border:none;border-radius:8px;padding:5px 10px;font-size:12px;cursor:pointer;">مسح الكل</button>
+        </div>
+      </div>
+      <div id="aladham-notif-history-list" style="display:flex;flex-direction:column;gap:8px;max-height:280px;overflow-y:auto;"></div>
+    `;
+
+    anchor.insertAdjacentElement("afterend", box);
+
+    document.getElementById("aladham-notif-refresh-btn")?.addEventListener("click", renderHistory);
+    document.getElementById("aladham-notif-clear-all-btn")?.addEventListener("click", () => {
+      if (!confirm("متأكد إنك عاوز تمسح كل الإشعارات من السجل و Supabase؟")) return;
+      localStorage.setItem(NOTIF_KEY, JSON.stringify([]));
+      renderHistory();
+    });
+
+    renderHistory();
+  }
+
+  // تحديث تلقائي عند أي تغيير في الإشعارات
+  window.addEventListener("storage", (e) => {
+    if (e.key === NOTIF_KEY) renderHistory();
+  });
+
+  setInterval(injectHistoryUI, 1500);
+})();
