@@ -1634,35 +1634,45 @@ try {
           return questions;
         }
 
-        // إنشاء تقييم مستقل لكل 3 فترات (كل 3 صفحات/فترات = تقييم 1، اللي بعدهم = تقييم 2...)
-        let evalNum = 1;
-        for (let i = 0; i < contentPages.length; i += periodsPerEval) {
-          const groupPages = contentPages.slice(i, i + periodsPerEval);
-          let evalQuestions = [];
+// توزيع الصفحات بالظبط على 12 تقييم (كل تقييم = 3 فترات)
+     const totalEvals = 12;
+     const pagesPerEval = Math.ceil(contentPages.length / totalEvals);
 
-          groupPages.forEach((pg, pIdx) => {
-            const pName = periodNames[pIdx] || `الفترة ${pIdx + 1}`;
-            const labelPrefix = `[تقييم ${evalNum} — ${pName}]`;
-            const parsed = parseQuestions(pg.text, labelPrefix);
-            evalQuestions = evalQuestions.concat(parsed);
-          });
+     for (let evalNum = 1; evalNum <= totalEvals; evalNum++) {
+       const evalStart = (evalNum - 1) * pagesPerEval;
+       const evalPages = contentPages.slice(evalStart, evalStart + pagesPerEval);
+       if (evalPages.length === 0) break;
 
-          newItems.push({
-            id: `ass-${now + evalNum}`,
-            grade: "grade2",
-            scope: "common",
-            title: `تقييم ${evalNum} — التاريخ الوطني (الفترات 1-3)`,
-            track: "track_eng",
-            category: "m2",
-            createdAt: now + evalNum,
-            questions: evalQuestions,
-            subjectKey: "history",
-            subjectName: "التاريخ الوطني",
-            lessonNumber: evalNum
-          });
+       // تقسيم صفحات التقييم الواحد إلى 3 فترات متساوية بالظبط
+       const pagesPerPeriod = Math.ceil(evalPages.length / 3);
+       let evalQuestions = [];
 
-          evalNum++;
-        }
+       for (let pIdx = 0; pIdx < 3; pIdx++) {
+         const pStart = pIdx * pagesPerPeriod;
+         const pPages = evalPages.slice(pStart, pStart + pagesPerPeriod);
+         if (pPages.length === 0) continue;
+
+         const combinedPeriodText = pPages.map((pg) => pg.text).join("\n\n");
+         const pName = periodNames[pIdx] || `الفترة ${pIdx + 1}`;
+         const labelPrefix = `[تقييم ${evalNum} — ${pName}]`;
+         const parsed = parseQuestions(combinedPeriodText, labelPrefix);
+         evalQuestions = evalQuestions.concat(parsed);
+       }
+
+       newItems.push({
+         id: `ass-${now + evalNum}`,
+         grade: "grade2",
+         scope: "common",
+         title: `تقييم ${evalNum} — التاريخ الوطني (الفترات 1-3)`,
+         track: "track_eng",
+         category: "m2",
+         createdAt: now + evalNum,
+         questions: evalQuestions,
+         subjectKey: "history",
+         subjectName: "التاريخ الوطني",
+         lessonNumber: evalNum
+       });
+     }
 
         const updated = [...newItems, ...(Array.isArray(existing) ? existing : [])];
         localStorage.setItem(key, JSON.stringify(updated));
