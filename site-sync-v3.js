@@ -1557,14 +1557,13 @@ if (document.readyState === "loading") {
           fullText += "\n" + content.items.map((item) => item.str).join(" ");
         }
 
-        // تقسيم على عناوين التقييم الأسبوعي والتدريب الشهري
+ // تقسيم على عناوين التقييم الأسبوعي والتدريب الشهري، وتجاهل المقدمة اللي قبل أول تقييم
         const splitRegex = /(?=(?:الفترة الثالثة\s*:\s*التقييم الأسبوعي|التقييم الأسبوعي|التدريب الشهري))/g;
-        const parts = fullText.split(splitRegex).map((p) => p.trim()).filter((p) => p.length > 50);
-
-        const key = "aladham_assessments_v2";
-        const existing = JSON.parse(localStorage.getItem(key) || "[]");
-        const now = Date.now();
-
+        const rawParts = fullText.split(splitRegex);
+        const parts = rawParts
+          .slice(1) // يتجاهل الغلاف والمقدمة تماماً!
+          .map((p) => p.trim())
+          .filter((p) => p.length > 50);    
         // إنشاء العناصر بنفس الـ Schema الأصلي للموقع بالملي
         const newItems = parts.map((part, idx) => {
           const cleanTitle = part.split(/[\n\r.]/)[0].slice(0, 60).trim() || `تقييم ${idx + 1} — التاريخ الوطني`;
