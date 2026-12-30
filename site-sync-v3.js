@@ -1497,7 +1497,7 @@ if (document.readyState === "loading") {
   injectYouTubeFormInsideAdmin();
 }
 })();
-// === إضافة أداة رفع وتقسيم ملفات التقييمات PDF تلقائياً (مربوطة بـ Supabase و aladham_assessments_v2) ===
+// === إضافة أداة رفع وتقسيم ملفات التقييمات PDF تلقائياً (نسخة خفيفة وآمنة مع questions: []) ===
 (function initPdfEvalTool() {
   if (!window.pdfjsLib) {
     const s = document.createElement("script");
@@ -1518,7 +1518,7 @@ if (document.readyState === "loading") {
     box.style.cssText = "margin-top: 20px; padding: 14px; border: 1px dashed #3b82f6; border-radius: 10px; background: rgba(59,130,246,0.06); text-align: right;";
     box.innerHTML = `
       <label style="display:block; margin-bottom:8px; font-weight:bold; color:#e5e7eb;">
-        📄 رفع ملف تقييمات PDF (تقييم واحد أو كتاب كامل 12 تقييم)
+        📄 رفع ملف تقييمات PDF (تقييم واحد أو كتاب كامل)
       </label>
       <input type="file" id="pdfEvalInput" accept=".pdf" style="display:block; margin-bottom:10px; color:#fff;" />
       <button type="button" id="btnParsePdf" style="width:100%; padding:10px 16px; background:#2563eb; color:#fff; border:none; border-radius:8px; cursor:pointer; font-weight:bold;">
@@ -1545,6 +1545,7 @@ if (document.readyState === "loading") {
       }
 
       try {
+        status.style.color = "#93c5fd";
         status.textContent = "⏳ جاري قراءة الملف وتقسيم التقييمات...";
         const arrayBuffer = await file.arrayBuffer();
         const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
@@ -1556,8 +1557,9 @@ if (document.readyState === "loading") {
           fullText += "\n" + content.items.map((item) => item.str).join(" ");
         }
 
-       const splitRegex = /(?=(?:الفترة الثالثة\s*:\s*التقييم الأسبوعي|التقييم الأسبوعي|التدريب الشهري))/g;
-        const parts = fullText.split(splitRegex).map((p) => p.trim()).filter(Boolean);
+        // تقسيم على عناوين التقييم الأسبوعي والتدريب الشهري
+        const splitRegex = /(?=(?:الفترة الثالثة\s*:\s*التقييم الأسبوعي|التقييم الأسبوعي|التدريب الشهري))/g;
+        const parts = fullText.split(splitRegex).map((p) => p.trim()).filter((p) => p.length > 50);
 
         const key = "aladham_assessments_v2";
         const existing = JSON.parse(localStorage.getItem(key) || "[]");
@@ -1565,17 +1567,17 @@ if (document.readyState === "loading") {
         const newItems = parts.map((part, idx) => ({
           id: `pdf-eval-${Date.now()}-${idx}`,
           title: part.split(/[\n\r.]/)[0].slice(0, 60).trim() || `التقييم رقم ${idx + 1}`,
-          content: part,
+          content: part.slice(0, 5000), // حد أقصى عشان Supabase والمتصفح مايهنجوش
           type: "تقييم إلكتروني",
+          questions: [], // ده اللي بيمنع خطأ TypeError: Cannot read properties of undefined (reading 'length')
           createdAt: Date.now() + idx
         }));
 
         const updated = [...newItems, ...(Array.isArray(existing) ? existing : [])];
-        // ده هيحفظ في localStorage ويبعت تلقائياً لـ Supabase عن طريق السكريبت الأساسي في موقعك
         localStorage.setItem(key, JSON.stringify(updated));
 
         status.style.color = "#4ade80";
-        status.textContent = `✅ تم تقسيم وحفظ ${newItems.length} تقييم بنجاح في الموقع و Supabase!`;
+        status.textContent = `✅ تم تقسيم وحفظ ${newItems.length} تقييم بنجاح وبشكل آمن!`;
       } catch (err) {
         status.style.color = "#f87171";
         status.textContent = "❌ خطأ: " + (err.message || err);
