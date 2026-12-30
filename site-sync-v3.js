@@ -1655,5 +1655,5 @@ try {
     });
   }
 
-  setInterval(injectUI, 1500);
+setInterval(injectUI, 1500);
 })();
