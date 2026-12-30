@@ -1556,7 +1556,7 @@ if (document.readyState === "loading") {
           fullText += "\n" + content.items.map((item) => item.str).join(" ");
         }
 
-        const splitRegex = /(?=(?:التقييم|الأسبوع|اختبار)\s*(?:الأول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|الحادي عشر|الثاني عشر|\d+))/g;
+       const splitRegex = /(?=(?:الفترة الثالثة\s*:\s*التقييم الأسبوعي|التقييم الأسبوعي|التدريب الشهري))/g;
         const parts = fullText.split(splitRegex).map((p) => p.trim()).filter(Boolean);
 
         const key = "aladham_assessments_v2";
