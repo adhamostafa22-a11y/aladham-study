@@ -1945,3 +1945,77 @@ try {
 
   setInterval(injectStudentsUI, 1500);
 })();
+// === فتح وتحميل الكتب مباشرةً من Supabase للطلاب (حتى أول مرة بدون IndexedDB) ===
+(function initDirectPdfLinks() {
+  const BOOKS_KEY = "aladham_books_v2";
+  const URLS_KEY = "aladham_pdf_urls_v1";
+
+  function readJson(key, fallback) {
+    try {
+      return JSON.parse(localStorage.getItem(key) || "") ?? fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function getBookUrl(book, urlsCache) {
+    if (!book) return "";
+    if (book.pdfUrl) return book.pdfUrl;
+    const id = String(book.pdfBlobId || book.id || "");
+    return id && urlsCache[id] ? urlsCache[id] : "";
+  }
+
+  function injectDirectPdfBar() {
+    if (document.getElementById("aladham-direct-pdfs-box")) return;
+
+    const books = readJson(BOOKS_KEY, []);
+    const urlsCache = readJson(URLS_KEY, {});
+    const readyBooks = (Array.isArray(books) ? books : [])
+      .map((b) => ({ ...b, directUrl: getBookUrl(b, urlsCache) }))
+      .filter((b) => b.directUrl);
+
+    if (readyBooks.length === 0) return;
+
+    // بنحاول نحط القسم جوه صفحة الكتب أو في مكان واضح للمستخدم
+    const host =
+      document.querySelector('[data-section="books"]') ||
+      document.querySelector("main") ||
+      document.body;
+    if (!host) return;
+
+    const box = document.createElement("div");
+    box.id = "aladham-direct-pdfs-box";
+    box.dir = "rtl";
+    box.style.cssText =
+      "margin:16px auto;max-width:960px;padding:16px;border:1px solid #38bdf8;border-radius:14px;background:#0f172a;color:#f8fafc;font-family:inherit;";
+    box.innerHTML = `
+      <h4 style="margin:0 0 12px;font-size:15px;font-weight:bold;color:#38bdf8;">📚 الكتب المتاحة للمعاينة والتحميل المباشر</h4>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        ${readyBooks
+          .map(
+            (b) => `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;background:#1e293b;border:1px solid #334155;border-radius:10px;">
+            <div style="font-size:13px;font-weight:bold;">${String(b.title || b.name || "كتاب PDF")}</div>
+            <div style="display:flex;gap:8px;">
+              <a href="${b.directUrl}" target="_blank" rel="noopener" style="background:#2563eb;color:#fff;text-decoration:none;border-radius:8px;padding:6px 12px;font-size:12px;font-weight:bold;">معاينة</a>
+              <a href="${b.directUrl}" download target="_blank" rel="noopener" style="background:#16a34a;color:#fff;text-decoration:none;border-radius:8px;padding:6px 12px;font-size:12px;font-weight:bold;">تحميل PDF</a>
+            </div>
+          </div>
+        `
+          )
+          .join("")}
+      </div>
+    `;
+
+    host.appendChild(box);
+  }
+
+  window.addEventListener("storage", (e) => {
+    if (e.key === BOOKS_KEY || e.key === URLS_KEY) {
+      document.getElementById("aladham-direct-pdfs-box")?.remove();
+      injectDirectPdfBar();
+    }
+  });
+
+  setInterval(injectDirectPdfBar, 2000);
+})();
