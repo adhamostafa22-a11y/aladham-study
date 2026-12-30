@@ -1562,10 +1562,20 @@ try {
           }
         }
 
-        // تجاهل صفحة الغلاف الأولى لو فيها نص قليل
-      const startIdx = pages.length > 3 ? 2 : 0;
-  const contentPages = pages.slice(startIdx);
+       
+// فلترة ذكية: تجاهل الغلاف والمقدمة والفهرس وأي صفحة مفيهاش أسئلة أو اختيارات
+     const firstQuestionPageIdx = pages.findIndex((p) => {
+       const t = p.text;
+       const hasQuestionWord = /(?:س\s*\d+|اختر|السؤال|الأسئلة|اجب|أجب|علل|بم\s*تفسر|ما\s*النتائج|تخير)/.test(t);
+       const hasOptions = /(?:^|\s)[أاإ]\s*[-.)]/.test(t) && /(?:^|\s)ب\s*[-.)]/.test(t);
+       return hasQuestionWord || hasOptions;
+     });
 
+     const startIdx = firstQuestionPageIdx >= 0 ? firstQuestionPageIdx : 0;
+     const contentPages = pages.slice(startIdx).filter((p) => {
+       const t = p.text;
+       return !/الفهرس|محتويات\s*الكتاب|تقديم\s*الكتاب/.test(t) || /(?:^|\s)[أاإ]\s*[-.)]/.test(t);
+     });
         // 2) تجميع كل صفحة كفترة، أو كل 3 فترات في تقييم مستقل
         // (كل 3 فترات = تقييم واحد مستقل)
         const periodNames = ["الفترة الأولى", "الفترة الثانية", "الفترة الثالثة"];
