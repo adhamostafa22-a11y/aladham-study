@@ -1202,7 +1202,7 @@ async function fetchTeacherYouTubeVideos(channelUrlOrId, meta = {}) {
     });
   } catch {
     // بديل احتياطي: rss2json لو allorigins فشل
-    const apiUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(feedUrl)}`;
+    const apiUrl = `https://api.rss2json.com/v1/api.json?count=100&rss_url=${encodeURIComponent(feedUrl)}`;
     const res = await fetch(apiUrl);
     if (!res.ok) throw new Error("فشل الاتصال بيوتيوب حالياً، جرب بعد شوية");
     const data = await res.json();
@@ -1214,18 +1214,6 @@ async function fetchTeacherYouTubeVideos(channelUrlOrId, meta = {}) {
 
 // 3. تجهيز الفيديوهات بنفس شكل الدروس عندك في الموقع
   let rawFilter = String(filter || "").trim();
-
-  // لو خانة الفلتر فاضية، يفلتر تلقائياً حسب الصف المختار فوق
-  if (!rawFilter && typeof grade !== "undefined") {
-    const g = String(grade || "").toLowerCase();
-    if (g.includes("بكالوريا") || g.includes("الثاني")) {
-      rawFilter = "بكالوريا, تانية, تانيه, ثانية, الصف الثاني, 2 ثانوي";
-    } else if (g.includes("الأول") || g.includes("اولى")) {
-      rawFilter = "أولى, اولى, اولي, الصف الأول, 1 ثانوي";
-    } else if (g.includes("الثالث") || g.includes("تالتة")) {
-      rawFilter = "تالتة, تالته, ثالثة, الصف الثالث, 3 ثانوي";
-    }
-  }
 
   const keywords = rawFilter
     .split(/[,،]/)
