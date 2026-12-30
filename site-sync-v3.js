@@ -1212,17 +1212,32 @@ async function fetchTeacherYouTubeVideos(channelUrlOrId, meta = {}) {
     items = data.items;
   }
 
-  // 3. تجهيز الفيديوهات بنفس شكل الدروس عندك في الموقع
-  const keyword = String(filter || "").trim().toLowerCase();
-  const filteredItems = keyword
-    ? items.filter((item) => String(item.title || "").toLowerCase().includes(keyword))
-    : items;
+// 3. تجهيز الفيديوهات بنفس شكل الدروس عندك في الموقع
+  let rawFilter = String(filter || "").trim();
 
-  // 3. تجهيز الفيديوهات بنفس شكل الدروس عندك في الموقع
-  const keyword = String(filter || "").trim().toLowerCase();
-  const filteredItems = keyword
-    ? data.items.filter((item) => String(item.title || "").toLowerCase().includes(keyword))
-    : data.items;
+  // لو خانة الفلتر فاضية، يفلتر تلقائياً حسب الصف المختار فوق
+  if (!rawFilter && typeof grade !== "undefined") {
+    const g = String(grade || "").toLowerCase();
+    if (g.includes("بكالوريا") || g.includes("الثاني")) {
+      rawFilter = "بكالوريا, تانية, تانيه, ثانية, الصف الثاني, 2 ثانوي";
+    } else if (g.includes("الأول") || g.includes("اولى")) {
+      rawFilter = "أولى, اولى, اولي, الصف الأول, 1 ثانوي";
+    } else if (g.includes("الثالث") || g.includes("تالتة")) {
+      rawFilter = "تالتة, تالته, ثالثة, الصف الثالث, 3 ثانوي";
+    }
+  }
+
+  const keywords = rawFilter
+    .split(/[,،]/)
+    .map((k) => k.trim().toLowerCase())
+    .filter(Boolean);
+
+  const filteredItems = keywords.length > 0
+    ? items.filter((item) => {
+        const title = String(item.title || "").toLowerCase();
+        return keywords.some((k) => title.includes(k));
+      })
+    : items;
   return filteredItems.map((item) => {
     const idMatch = String(item.guid || item.link || "").match(/(?:yt:video:|v=)([a-zA-Z0-9_-]{11})/);
     const videoId = idMatch ? idMatch[1] : item.guid;
