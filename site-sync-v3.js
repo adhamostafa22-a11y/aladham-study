@@ -1659,9 +1659,12 @@ try {
 
         status.style.color = "#4ade80";
         status.textContent = `✅ تم تقسيم ${contentPages.length} صفحة إلى ${newItems.length} تقييم مستقل بنجاح!`;
-      } catch (err) {
+} catch (err) {
         status.style.color = "#f87171";
         status.textContent = "❌ خطأ: " + (err.message || err);
       }
-setInterval(injectUI, 1500);
-})();
+    });
+  }
+
+  setInterval(injectUI, 1500);
+})();     
