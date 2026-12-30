@@ -1497,7 +1497,7 @@ if (document.readyState === "loading") {
   injectYouTubeFormInsideAdmin();
 }
 })();
-// === إضافة أداة رفع وتقسيم ملفات التقييمات PDF تلقائياً (نسخة خفيفة وآمنة مع questions: []) ===
+// === إضافة أداة رفع وتقسيم ملفات التقييمات PDF تلقائياً (متوافقة 100% مع Schema لوحة الأدمن) ===
 (function initPdfEvalTool() {
   if (!window.pdfjsLib) {
     const s = document.createElement("script");
@@ -1563,21 +1563,45 @@ if (document.readyState === "loading") {
 
         const key = "aladham_assessments_v2";
         const existing = JSON.parse(localStorage.getItem(key) || "[]");
+        const now = Date.now();
 
-        const newItems = parts.map((part, idx) => ({
-          id: `pdf-eval-${Date.now()}-${idx}`,
-          title: part.split(/[\n\r.]/)[0].slice(0, 60).trim() || `التقييم رقم ${idx + 1}`,
-          content: part.slice(0, 5000), // حد أقصى عشان Supabase والمتصفح مايهنجوش
-          type: "تقييم إلكتروني",
-          questions: [], // ده اللي بيمنع خطأ TypeError: Cannot read properties of undefined (reading 'length')
-          createdAt: Date.now() + idx
-        }));
+        // إنشاء العناصر بنفس الـ Schema الأصلي للموقع بالملي
+        const newItems = parts.map((part, idx) => {
+          const cleanTitle = part.split(/[\n\r.]/)[0].slice(0, 60).trim() || `تقييم ${idx + 1} — التاريخ الوطني`;
+          const snippet = part.slice(0, 1500); // حد آمن عشان Supabase والمتصفح يفضلوا سريعين
+
+          return {
+            id: `ass-${now + idx}`,
+            grade: "grade2",
+            scope: "common",
+            title: cleanTitle,
+            track: "track_eng",
+            category: "m2",
+            createdAt: now + idx,
+            questions: [
+              {
+                title: snippet,
+                correct: "A",
+                options: [
+                  { val: "A", text: "تمت مراجعة التقييم" },
+                  { val: "B", text: "يحتاج مراجعة" },
+                  { val: "C", text: "غير مكتمل" },
+                  { val: "D", text: "تأجيل" }
+                ],
+                explanation: ""
+              }
+            ],
+            subjectKey: "history",
+            subjectName: "التاريخ الوطني",
+            lessonNumber: idx + 1
+          };
+        });
 
         const updated = [...newItems, ...(Array.isArray(existing) ? existing : [])];
         localStorage.setItem(key, JSON.stringify(updated));
 
         status.style.color = "#4ade80";
-        status.textContent = `✅ تم تقسيم وحفظ ${newItems.length} تقييم بنجاح وبشكل آمن!`;
+        status.textContent = `✅ تم تقسيم وحفظ ${newItems.length} تقييم بنجاح وبشكل متوافق 100%!`;
       } catch (err) {
         status.style.color = "#f87171";
         status.textContent = "❌ خطأ: " + (err.message || err);
