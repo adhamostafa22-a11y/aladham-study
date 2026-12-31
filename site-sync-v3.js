@@ -1490,168 +1490,273 @@ if (document.readyState === "loading") {
   injectYouTubeFormInsideAdmin();
 }
 })();
-// === أداة تقسيم الكتاب (Word .docx): كل 3 فترات في تقييم لوحده ===
-(function initThreePeriodsEvalTool() {
-  const ASSESSMENTS_KEY = "aladham_assessments_v2";
+// === عارض الكتاب الإلكتروني التفاعلي (PDF Viewer + حل تفاعلي) ===
+(function initInteractivePdfBook() {
+  const BOOK_KEY = "aladham_interactive_books_v1";
+  const ANSWERS_KEY = "aladham_book_answers_v1";
 
-  function loadMammoth() {
-    if (window.mammoth) return Promise.resolve(window.mammoth);
+  function loadPdfJs() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
     return new Promise((resolve, reject) => {
       const s = document.createElement("script");
-      s.src = "https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js";
-      s.onload = () => resolve(window.mammoth);
+      s.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
+      s.onload = () => {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+          "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+        resolve(window.pdfjsLib);
+      };
       s.onerror = reject;
       document.head.appendChild(s);
     });
   }
 
-  function splitIntoPeriods(fullText) {
-    const normalized = fullText
-      .replace(/[أإآ]/g, "ا")
-      .replace(/ة/g, "ه")
-      .replace(/ى/g, "ي")
-      .replace(/\s+/g, " ");
+  async function parsePdfBook(file, bookTitle, startPage = 4) {
+    const pdfjsLib = await loadPdfJs();
+    const arrayBuf = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: arrayBuf }).promise;
 
-    // تجاهل المقدمة والبدء من أول "الفتره الاولي"
-    const startRegex = /(?:الفتره|فتره)\s*(?:الاولي|الاول|الثانيه|الثاني|الثالثه|الثالث|\d+)/g;
-    const matches = [...normalized.matchAll(startRegex)];
-    if (matches.length === 0) return [];
+    const coverPage = await pdf.getPage(1);
+    const coverViewport = coverPage.getViewport({ scale: 0.6 });
+    const coverCanvas = document.createElement("canvas");
+    coverCanvas.width = coverViewport.width;
+    coverCanvas.height = coverViewport.height;
+    await coverPage.render({
+      canvasContext: coverCanvas.getContext("2d"),
+      viewport: coverViewport,
+    }).promise;
+    const coverDataUrl = coverCanvas.toDataURL("image/jpeg", 0.7);
 
-    const periods = [];
-    for (let i = 0; i < matches.length; i++) {
-      const start = matches[i].index;
-      const end = i + 1 < matches.length ? matches[i + 1].index : normalized.length;
-      const title = matches[i][0].trim();
-      const body = normalized.slice(start, end).trim();
-      if (body.length > 20) {
-        periods.push({ title, body });
+    const pagesData = [];
+    const maxPages = Math.min(pdf.numPages, startPage + 30);
+    for (let p = startPage; p <= maxPages; p++) {
+      const page = await pdf.getPage(p);
+      const textContent = await page.getTextContent();
+      const text = textContent.items.map((it) => it.str).join(" ");
+
+      let label = `صفحة ${p}`;
+      if (/الفتر[ةه]|الفرت[ةه]/.test(text)) {
+        if (/الاول|الأول/.test(text)) label = `الفترة الأولى (ص ${p})`;
+        else if (/الثاني|الثانية/.test(text)) label = `الفترة الثانية (ص ${p})`;
+        else if (/الثالث|الثالثة/.test(text)) label = `الفترة الثالثة (ص ${p})`;
+        else label = `فترة جديدة (ص ${p})`;
       }
+
+      const vp = page.getViewport({ scale: 1.1 });
+      const canvas = document.createElement("canvas");
+      canvas.width = vp.width;
+      canvas.height = vp.height;
+      await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+
+      pagesData.push({
+        pageNumber: p,
+        label,
+        image: canvas.toDataURL("image/jpeg", 0.65),
+      });
     }
-    return periods;
-  }
-function sanitizeAssessments(list) {
-    if (!Array.isArray(list)) return [];
-    return list
-      .filter((item) => item && typeof item === "object")
-      .map((item, idx) => ({
-        ...item,
-        id: item.id || `eval_${Date.now()}_${idx}`,
-        title: item.title || `تقييم ${idx + 1}`,
-        grade: item.grade || "grade2",
-        track: item.track || "all",
-        enabled: item.enabled !== false,
-        questions: Array.isArray(item.questions) ? item.questions : [],
-      }));
+
+    return {
+      id: `book_${Date.now()}`,
+      title: bookTitle || "كتاب التقييمات",
+      cover: coverDataUrl,
+      pages: pagesData,
+      grade: "grade2",
+      track: "all",
+      enabled: true,
+      createdAt: new Date().toISOString(),
+    };
   }
 
-  async function saveAssessments(newItems) {
-    try {
-      let existing = [];
-      try {
-        existing = JSON.parse(localStorage.getItem(ASSESSMENTS_KEY) || "[]");
-        if (!Array.isArray(existing)) existing = [];
-      } catch {
-        existing = [];
-      }
-      const safeExisting = sanitizeAssessments(existing);
-      const safeNew = sanitizeAssessments(newItems);
-      const merged = [...safeExisting, ...safeNew];
+  function openInteractiveReader(book) {
+    const existing = document.getElementById("aladham-reader-modal");
+    if (existing) existing.remove();
 
-      localStorage.setItem(ASSESSMENTS_KEY, JSON.stringify(merged));
-      window.dispatchEvent(new Event("storage"));
+    let currentIdx = 0;
+    const savedAll = JSON.parse(localStorage.getItem(ANSWERS_KEY) || "{}");
+    const bookAnswers = savedAll[book.id] || {};
 
-      // رفع مباشر لـ Supabase عشان التقييمات متتمسحش وتظهر عند كل الطلاب فوراً
-      if (typeof writeRows === "function") {
-        await writeRows([{ storage_key: ASSESSMENTS_KEY, value: merged }]);
-      }
-      if (typeof notifyApp === "function") {
-        notifyApp(ASSESSMENTS_KEY);
-      }
-    } catch (err) {
-      console.error("خطأ أثناء حفظ التقييمات:", err);
-      alert("حدث خطأ أثناء معالجة أو حفظ التقييمات.");
+    const modal = document.createElement("div");
+    modal.id = "aladham-reader-modal";
+    modal.dir = "rtl";
+    modal.style.cssText =
+      "position:fixed;inset:0;z-index:99999;background:rgba(2,6,23,0.95);color:#f8fafc;display:flex;flex-direction:column;font-family:inherit;overflow:hidden;";
+
+    modal.innerHTML = `
+      <div style="padding:12px 20px;background:#0f172a;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <strong style="color:#c084fc;font-size:16px;">📘 ${book.title}</strong>
+          <span id="reader-page-label" style="margin-right:12px;font-size:13px;color:#94a3b8;"></span>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button id="reader-prev" style="padding:6px 12px;border-radius:8px;border:none;background:#334155;color:#fff;cursor:pointer;">السابق</button>
+          <button id="reader-next" style="padding:6px 12px;border-radius:8px;border:none;background:#7c3aed;color:#fff;cursor:pointer;">التالي</button>
+          <button id="reader-close" style="padding:6px 12px;border-radius:8px;border:none;background:#dc2626;color:#fff;cursor:pointer;">إغلاق ✖</button>
+        </div>
+      </div>
+      <div style="flex:1;display:flex;flex-wrap:wrap;overflow:auto;gap:16px;padding:16px;justify-content:center;">
+        <div style="flex:2;min-width:300px;max-width:750px;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,0.4);">
+          <img id="reader-img" style="width:100%;display:block;" alt="صفحة الكتاب" />
+        </div>
+        <div style="flex:1;min-width:260px;max-width:380px;background:#0f172a;border:1px solid #334155;border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:14px;height:fit-content;">
+          <h4 style="margin:0;color:#38bdf8;">✍️ ورقة الإجابة التفاعلية</h4>
+          <p style="margin:0;font-size:12px;color:#94a3b8;">اختر إجابة الأسئلة الظاهرة في الصفحة دي، أو اكتب المقالي — إجابتك بتتحفظ تلقائياً:</p>
+          <div id="reader-mcq-box" style="display:flex;flex-direction:column;gap:10px;"></div>
+          <div>
+            <label style="font-size:12px;color:#cbd5e1;display:block;margin-bottom:4px;">إجابة الأسئلة المقالية في الصفحة:</label>
+            <textarea id="reader-essay" rows="4" placeholder="اكتب إجابتك هنا..." style="width:100%;padding:8px;border-radius:8px;border:1px solid #475569;background:#1e293b;color:#fff;font-size:13px;resize:vertical;"></textarea>
+          </div>
+          <button id="reader-save" style="background:#16a34a;color:#fff;border:none;border-radius:8px;padding:9px;font-weight:bold;cursor:pointer;">💾 حفظ إجاباتي في الصفحة</button>
+          <div id="reader-save-msg" style="font-size:12px;color:#4ade80;"></div>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(modal);
+
+    function renderCurrent() {
+      const page = book.pages[currentIdx];
+      document.getElementById("reader-img").src = page.image;
+      document.getElementById("reader-page-label").textContent = `${page.label} — (${currentIdx + 1} / ${book.pages.length})`;
+
+      const pAns = bookAnswers[page.pageNumber] || { mcq: {}, essay: "" };
+      const mcqBox = document.getElementById("reader-mcq-box");
+      mcqBox.innerHTML = "";
+
+      [1, 2, 3, 4].forEach((qNum) => {
+        const row = document.createElement("div");
+        row.style.cssText = "display:flex;align-items:center;justify-content:space-between;background:#1e293b;padding:8px 10px;border-radius:8px;";
+        const opts = ["أ", "ب", "ج", "د"]
+          .map((opt) => {
+            const active = pAns.mcq?.[qNum] === opt;
+            return `<button type="button" data-q="${qNum}" data-opt="${opt}" style="width:32px;height:32px;border-radius:6px;border:1px solid ${active ? "#a855f7" : "#475569"};background:${active ? "#7c3aed" : "#0f172a"};color:#fff;font-weight:bold;cursor:pointer;">${opt}</button>`;
+          })
+          .join("");
+        row.innerHTML = `<span style="font-size:13px;">سؤال ${qNum}:</span><div style="display:flex;gap:6px;">${opts}</div>`;
+        mcqBox.appendChild(row);
+      });
+
+      mcqBox.querySelectorAll("button").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const q = btn.getAttribute("data-q");
+          const o = btn.getAttribute("data-opt");
+          pAns.mcq = pAns.mcq || {};
+          pAns.mcq[q] = o;
+          bookAnswers[page.pageNumber] = pAns;
+          renderCurrent();
+        });
+      });
+
+      document.getElementById("reader-essay").value = pAns.essay || "";
+      document.getElementById("reader-save-msg").textContent = "";
     }
+
+    document.getElementById("reader-save").addEventListener("click", () => {
+      const page = book.pages[currentIdx];
+      const pAns = bookAnswers[page.pageNumber] || { mcq: {}, essay: "" };
+      pAns.essay = document.getElementById("reader-essay").value;
+      bookAnswers[page.pageNumber] = pAns;
+      savedAll[book.id] = bookAnswers;
+      localStorage.setItem(ANSWERS_KEY, JSON.stringify(savedAll));
+      document.getElementById("reader-save-msg").textContent = "✅ تم حفظ إجاباتك للصفحة دي بنجاح!";
+    });
+
+    document.getElementById("reader-prev").addEventListener("click", () => {
+      if (currentIdx > 0) {
+        currentIdx--;
+        renderCurrent();
+      }
+    });
+    document.getElementById("reader-next").addEventListener("click", () => {
+      if (currentIdx < book.pages.length - 1) {
+        currentIdx++;
+        renderCurrent();
+      }
+    });
+    document.getElementById("reader-close").addEventListener("click", () => modal.remove());
+
+    renderCurrent();
   }
 
-  
-
-  function injectTool() {
-    const existingBox = document.getElementById("aladham-3periods-tool");
+  function injectUI() {
     const isAdmin = Boolean(window.aladhamSync?.isAdminAuthenticated?.());
     const adminAnchor = document.getElementById("yt-admin-inline-card");
 
-    if (!isAdmin || !adminAnchor) {
-      if (existingBox) existingBox.remove();
-      return;
-    }
+    if (isAdmin && adminAnchor && !document.getElementById("aladham-book-admin")) {
+      const box = document.createElement("div");
+      box.id = "aladham-book-admin";
+      box.dir = "rtl";
+      box.style.cssText =
+        "margin:16px auto;max-width:960px;padding:16px;border:1px solid #38bdf8;border-radius:14px;background:#0f172a;color:#f8fafc;";
+      box.innerHTML = `
+        <h4 style="margin:0 0 10px;color:#38bdf8;">📘 رفع كتاب التقييمات PDF (تفاعلي بالغلاف الأصلي)</h4>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+          <input id="bk-pdf-file" type="file" accept="application/pdf" style="font-size:12px;" />
+          <input id="bk-title" type="text" placeholder="اسم الكتاب (مثال: تقييمات التاريخ الوطني)" style="padding:6px 10px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#fff;font-size:12px;" />
+          <input id="bk-start" type="number" value="4" min="1" style="width:70px;padding:6px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#fff;font-size:12px;" title="رقم صفحة البداية" />
+          <button id="bk-upload-btn" style="background:#0284c7;color:#fff;border:none;border-radius:8px;padding:7px 14px;font-weight:bold;cursor:pointer;">تحويل لكتاب تفاعلي</button>
+        </div>
+        <div id="bk-status" style="margin-top:8px;font-size:12px;color:#94a3b8;"></div>
+      `;
+      adminAnchor.insertAdjacentElement("afterend", box);
 
-    if (existingBox) return;
-
-    const box = document.createElement("div");
-    box.id = "aladham-3periods-tool";
-    box.dir = "rtl";
-    box.style.cssText =
-      "margin:16px auto;max-width:960px;padding:16px;border:1px solid #a855f7;border-radius:14px;background:#0f172a;color:#f8fafc;font-family:inherit;";
-    box.innerHTML = `
-      <h4 style="margin:0 0 10px;font-size:15px;font-weight:bold;color:#c084fc;">📝 مولد التقييمات من الكتاب Word (.docx) — كل 3 فترات في تقييم</h4>
-      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
-        <input id="p3-docx-file" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" style="font-size:12px;color:#e2e8f0;" />
-        <input id="p3-book-title" type="text" placeholder="اسم الكتاب (مثال: التاريخ الوطني)" style="padding:5px 10px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#fff;font-size:12px;" />
-        <button id="p3-run-btn" type="button" style="background:#9333ea;color:#fff;border:none;border-radius:8px;padding:7px 14px;font-size:12px;font-weight:bold;cursor:pointer;">تقسيم وإنشاء التقييمات</button>
-      </div>
-      <div id="p3-status" style="margin-top:10px;font-size:12px;color:#94a3b8;"></div>
-    `;
-
-    adminAnchor.insertAdjacentElement("afterend", box);
-
-    document.getElementById("p3-run-btn").addEventListener("click", async () => {
-      const fileInput = document.getElementById("p3-docx-file");
-      const bookTitle = (document.getElementById("p3-book-title").value || "").trim() || "التاريخ الوطني";
-      const status = document.getElementById("p3-status");
-
-      if (!fileInput.files || !fileInput.files[0]) {
-        status.textContent = "⚠️ اختار ملف Word (.docx) الأول.";
-        return;
-      }
-
-      status.textContent = "⏳ جاري قراءة ملف الـ Word وتقسيم الفترات...";
-      try {
-        const mammoth = await loadMammoth();
-        const arrayBuf = await fileInput.files[0].arrayBuffer();
-        const result = await mammoth.extractRawText({ arrayBuffer: arrayBuf });
-        const fullText = result.value || "";
-
-        const periods = splitIntoPeriods(fullText);
-        if (periods.length === 0) {
-          status.textContent = "⚠️ ملقيتش كلمة (الفترة الأولى / الثانية / الثالثة) في الملف.";
+      document.getElementById("bk-upload-btn").addEventListener("click", async () => {
+        const file = document.getElementById("bk-pdf-file").files?.[0];
+        const title = document.getElementById("bk-title").value.trim() || "تقييمات التاريخ الوطني";
+        const startPage = Math.max(1, parseInt(document.getElementById("bk-start").value || "4", 10));
+        const status = document.getElementById("bk-status");
+        if (!file) {
+          status.textContent = "⚠️ اختار ملف PDF الأول.";
           return;
         }
-
-        const created = [];
-        const now = Date.now();
-        for (let i = 0; i < periods.length; i += 3) {
-          const group = periods.slice(i, i + 3);
-          const evalIndex = Math.floor(i / 3) + 1;
-          created.push({
-            id: `eval_${now}_${evalIndex}`,
-            title: `${bookTitle} - تقييم ${evalIndex} (${group.map((g) => g.title).join(" + ")})`,
-            content: group.map((g) => g.body).join("\n\n---\n\n"),
-            questions: [],
-            periodsCount: group.length,
-            createdAt: new Date().toISOString(),
-          });
+        status.textContent = "⏳ جاري تصوير الغلاف وتقسيم الصفحات لفترات تفاعلية...";
+        try {
+          const book = await parsePdfBook(file, title, startPage);
+          const allBooks = JSON.parse(localStorage.getItem(BOOK_KEY) || "[]");
+          allBooks.unshift(book);
+          localStorage.setItem(BOOK_KEY, JSON.stringify(allBooks));
+          status.textContent = `✅ تم نشر "${book.title}" بعدد ${book.pages.length} صفحة تفاعلية بالغلاف الأصلي!`;
+          renderBooksShelf();
+        } catch (err) {
+          status.textContent = "❌ حصل خطأ: " + (err.message || err);
         }
+      });
+    }
 
-        saveAssessments(created);
-        status.textContent = `✅ تم استخراج ${periods.length} فترة وإنشاء ${created.length} تقييم بنجاح (كل 3 فترات في تقييم)!`;
-      } catch (err) {
-        status.textContent = "❌ حصل خطأ أثناء قراءة الملف: " + (err.message || err);
-      }
+    renderBooksShelf();
+  }
+
+  function renderBooksShelf() {
+    const books = JSON.parse(localStorage.getItem(BOOK_KEY) || "[]");
+    let shelf = document.getElementById("aladham-books-shelf");
+    if (books.length === 0) {
+      if (shelf) shelf.remove();
+      return;
+    }
+    if (!shelf) {
+      shelf = document.createElement("div");
+      shelf.id = "aladham-books-shelf";
+      shelf.dir = "rtl";
+      shelf.style.cssText =
+        "margin:20px auto;max-width:1000px;padding:16px;display:flex;flex-wrap:wrap;gap:16px;justify-content:center;";
+      document.body.appendChild(shelf);
+    }
+    shelf.innerHTML = "";
+    books.forEach((book) => {
+      const card = document.createElement("div");
+      card.style.cssText =
+        "width:220px;background:#0f172a;border:1px solid #334155;border-radius:12px;overflow:hidden;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,0.3);transition:transform 0.2s;";
+      card.innerHTML = `
+        <img src="${book.cover}" style="width:100%;height:260px;object-fit:cover;display:block;" alt="${book.title}" />
+        <div style="padding:10px;text-align:center;">
+          <div style="font-weight:bold;color:#f8fafc;font-size:14px;margin-bottom:4px;">${book.title}</div>
+          <div style="font-size:11px;color:#38bdf8;">${book.pages.length} صفحة تفاعلية • اضغط للحل</div>
+        </div>
+      `;
+      card.addEventListener("click", () => openInteractiveReader(book));
+      shelf.appendChild(card);
     });
   }
 
-  setInterval(injectTool, 2000);
-
+  setInterval(injectUI, 2500);
 })();
 // === إضافة أداة عرض ومسح سجل الإشعارات (مربوطة تلقائياً بـ Supabase) ===
 (function initNotificationsHistoryTool() {
