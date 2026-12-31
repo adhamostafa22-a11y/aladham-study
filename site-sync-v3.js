@@ -1563,7 +1563,7 @@ if (document.readyState === "loading") {
       alert("حدث خطأ أثناء معالجة ملف الـ PDF. لم يتم حفظ بيانات تالفة.");
     }
   }
-
+  function injectTool() {
     const existingBox = document.getElementById("aladham-3periods-tool");
     const isAdmin = Boolean(window.aladhamSync?.isAdminAuthenticated?.());
     const adminAnchor = document.getElementById("yt-admin-inline-card");
@@ -1636,6 +1636,7 @@ if (document.readyState === "loading") {
           created.push({
             id: `eval_${now}_${evalIndex}`,
             title: `${bookTitle} - تقييم ${evalIndex} (${group.map((g) => g.title).join(" + ")})`,
+         questions: [],
             content: group.map((g) => g.body).join("\n\n---\n\n"),
             periodsCount: group.length,
             createdAt: new Date().toISOString(),
