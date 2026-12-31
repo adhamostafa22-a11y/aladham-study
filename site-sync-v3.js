@@ -1508,7 +1508,7 @@ if (document.readyState === "loading") {
       document.head.appendChild(s);
     });
   }
-function splitIntoPeriods(fullText) {
+  function splitIntoPeriods(fullText) {
     // توحيد الحروف العربية وتنظيف المسافات
     const normalized = fullText
       .replace(/[أإآ]/g, "ا")
@@ -1516,13 +1516,13 @@ function splitIntoPeriods(fullText) {
       .replace(/ى/g, "ي")
       .replace(/\s+/g, " ");
 
-    // بنبحث عن "الفترة الأولى/الثانية/الثالثة..." سواء مكتوبة عادي أو بدون مسافات أو معكوسة (ةرتفلا)
-    const regex = /(?:الفتره|فتره|هر?تفلا)\s*(?:الاولي|الاول|الثانيه|الثاني|الثالثه|الثالث|الرابعه|الرابع|الخامسه|الخامس|السادسه|السابع|السابعه|الثامنه|التاسعه|العاشره|\d+)/g;
+    // بنبحث عن "الفترة" أو "الفرتة" (بسبب قراءة PDF.js للخطوط العربية)
+    const regex = /(?:الفتره|الفرته|فتره|فرته)\s*(?:الاولي|الاول|الثانيه|الثاني|الثالثه|الثالث|الرابعه|الرابع|الخامسه|الخامس|السادسه|السابع|السابعه|الثامنه|التاسعه|العاشره|\d+)/g;
     let matches = [...normalized.matchAll(regex)];
 
-    // خطة بديلة: لو الحروف مقطّعة بمسافات، نلقط كل كلمة "الفتره" لوحدها أو "التقييم الاسبوعي"
+    // خطة بديلة لو جت بدون الرقم الترتيبي بعدها
     if (matches.length === 0) {
-      const looseRegex = /(?:ا\s*ل\s*ف\s*ت\s*ر\s*[هة]|ف\s*ت\s*ر\s*[هة]|الفتره|فتره)/g;
+      const looseRegex = /(?:الفتره|الفرته|فتره|فرته)/g;
       matches = [...normalized.matchAll(looseRegex)];
     }
 
@@ -1535,7 +1535,7 @@ function splitIntoPeriods(fullText) {
     for (let i = 0; i < matches.length; i++) {
       const start = matches[i].index;
       const end = i + 1 < matches.length ? matches[i + 1].index : normalized.length;
-      const title = matches[i][0].trim();
+      const title = matches[i][0].replace(/الفرته/g, "الفترة").replace(/فرته/g, "فترة").trim();
       const body = normalized.slice(start, end).trim();
       if (body.length > 20) {
         periods.push({ title, body });
