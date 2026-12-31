@@ -1539,11 +1539,18 @@ if (document.readyState === "loading") {
     localStorage.setItem(ASSESSMENTS_KEY, JSON.stringify(merged));
     window.dispatchEvent(new Event("storage"));
   }
-
   function injectTool() {
-    if (document.getElementById("aladham-3periods-tool")) return;
-    const anchor = document.getElementById("yt-admin-inline-card") || document.querySelector("main") || document.body;
-    if (!anchor) return;
+    const existingBox = document.getElementById("aladham-3periods-tool");
+    const isAdmin = Boolean(window.aladhamSync?.isAdminAuthenticated?.());
+    const adminAnchor = document.getElementById("yt-admin-inline-card");
+
+    // لو مش أدمن أو تاج الأدمن مقفول: امسح البوكس ومتظهرهوش أبداً
+    if (!isAdmin || !adminAnchor) {
+      if (existingBox) existingBox.remove();
+      return;
+    }
+
+    if (existingBox) return;
 
     const box = document.createElement("div");
     box.id = "aladham-3periods-tool";
@@ -1564,11 +1571,7 @@ if (document.readyState === "loading") {
       <div id="p3-status" style="margin-top:10px;font-size:12px;color:#94a3b8;"></div>
     `;
 
-    if (anchor.id === "yt-admin-inline-card") {
-      anchor.insertAdjacentElement("afterend", box);
-    } else {
-      anchor.appendChild(box);
-    }
+    adminAnchor.insertAdjacentElement("afterend", box);
 
     document.getElementById("p3-run-btn").addEventListener("click", async () => {
       const fileInput = document.getElementById("p3-pdf-file");
