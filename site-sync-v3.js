@@ -1508,24 +1508,30 @@ if (document.readyState === "loading") {
       document.head.appendChild(s);
     });
   }
+  function splitIntoPeriods(fullText) {
+    // تنظيف المسافات الزيادة وتوحيد الألف والياء
+    const normalized = fullText
+      .replace(/[أإآ]/g, "ا")
+      .replace(/ة/g, "ه")
+      .replace(/\s+/g, " ");
 
-    function splitIntoPeriods(fullText) {
-    const regex = /(?:الفترة|فترة|التقييم|تقييم|الأسبوع|أسبوع|الاختبار|اختبار|الدرس|درس|نموذج)\s*(?:الأول|الأولى|الثاني|الثانية|الثالث|الثالثة|الرابع|الرابعة|الخامس|الخامسة|السادس|السادسة|السابع|السابعة|الثامن|الثامنة|التاسع|التاسعة|العاشر|العاشرة|\d+)/g;
-    const matches = [...fullText.matchAll(regex)];
+    const regex = /(?:الفتره|فتره)\s*(?:الاولي|الأولى|الاول|الثانيه|الثالثه|الرابعه|الخامسه|السادسه|السابعه|الثامنه|التاسعه|العاشره|\d+)/g;
+    const matches = [...normalized.matchAll(regex)];
     if (matches.length === 0) return [];
 
     const periods = [];
     for (let i = 0; i < matches.length; i++) {
       const start = matches[i].index;
-      const end = i + 1 < matches.length ? matches[i + 1].index : fullText.length;
+      const end = i + 1 < matches.length ? matches[i + 1].index : normalized.length;
       const title = matches[i][0].trim();
-      const body = fullText.slice(start, end).trim();
+      const body = normalized.slice(start, end).trim();
       if (body.length > 20) {
         periods.push({ title, body });
       }
     }
     return periods;
   }
+  
 
   function saveAssessments(newItems) {
     let existing = [];
