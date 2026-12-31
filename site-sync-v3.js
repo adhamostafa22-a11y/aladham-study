@@ -1490,52 +1490,38 @@ if (document.readyState === "loading") {
   injectYouTubeFormInsideAdmin();
 }
 })();
-// === أداة تقسيم الكتاب PDF: تجاهل المقدمة + كل 3 فترات في تقييم لوحده ===
+// === أداة تقسيم الكتاب (Word .docx): كل 3 فترات في تقييم لوحده ===
 (function initThreePeriodsEvalTool() {
   const ASSESSMENTS_KEY = "aladham_assessments_v2";
 
-  function loadPdfJs() {
-    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  function loadMammoth() {
+    if (window.mammoth) return Promise.resolve(window.mammoth);
     return new Promise((resolve, reject) => {
       const s = document.createElement("script");
-      s.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
-      s.onload = () => {
-        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-          "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-        resolve(window.pdfjsLib);
-      };
+      s.src = "https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js";
+      s.onload = () => resolve(window.mammoth);
       s.onerror = reject;
       document.head.appendChild(s);
     });
   }
+
   function splitIntoPeriods(fullText) {
-    // توحيد الحروف العربية وتنظيف المسافات
     const normalized = fullText
       .replace(/[أإآ]/g, "ا")
       .replace(/ة/g, "ه")
       .replace(/ى/g, "ي")
       .replace(/\s+/g, " ");
 
-    // بنبحث عن "الفترة" أو "الفرتة" (بسبب قراءة PDF.js للخطوط العربية)
-    const regex = /(?:الفتره|الفرته|فتره|فرته)\s*(?:الاولي|الاول|الثانيه|الثاني|الثالثه|الثالث|الرابعه|الرابع|الخامسه|الخامس|السادسه|السابع|السابعه|الثامنه|التاسعه|العاشره|\d+)/g;
-    let matches = [...normalized.matchAll(regex)];
-
-    // خطة بديلة لو جت بدون الرقم الترتيبي بعدها
-    if (matches.length === 0) {
-      const looseRegex = /(?:الفتره|الفرته|فتره|فرته)/g;
-      matches = [...normalized.matchAll(looseRegex)];
-    }
-
-    if (matches.length === 0) {
-      console.log("أول 500 حرف من نص الـ PDF للتشخيص:", fullText.slice(0, 500));
-      return [];
-    }
+    // تجاهل المقدمة والبدء من أول "الفتره الاولي"
+    const startRegex = /(?:الفتره|فتره)\s*(?:الاولي|الاول|الثانيه|الثاني|الثالثه|الثالث|\d+)/g;
+    const matches = [...normalized.matchAll(startRegex)];
+    if (matches.length === 0) return [];
 
     const periods = [];
     for (let i = 0; i < matches.length; i++) {
       const start = matches[i].index;
       const end = i + 1 < matches.length ? matches[i + 1].index : normalized.length;
-      const title = matches[i][0].replace(/الفرته/g, "الفترة").replace(/فرته/g, "فترة").trim();
+      const title = matches[i][0].trim();
       const body = normalized.slice(start, end).trim();
       if (body.length > 20) {
         periods.push({ title, body });
@@ -1543,7 +1529,8 @@ if (document.readyState === "loading") {
     }
     return periods;
   }
- function sanitizeAssessments(list) {
+
+  function sanitizeAssessments(list) {
     if (!Array.isArray(list)) return [];
     return list
       .filter((item) => item && typeof item === "object")
@@ -1571,15 +1558,15 @@ if (document.readyState === "loading") {
       window.dispatchEvent(new Event("storage"));
     } catch (err) {
       console.error("خطأ أثناء حفظ التقييمات:", err);
-      alert("حدث خطأ أثناء معالجة ملف الـ PDF. لم يتم حفظ بيانات تالفة.");
+      alert("حدث خطأ أثناء معالجة ملف الـ Word. لم يتم حفظ بيانات تالفة.");
     }
   }
+
   function injectTool() {
     const existingBox = document.getElementById("aladham-3periods-tool");
     const isAdmin = Boolean(window.aladhamSync?.isAdminAuthenticated?.());
     const adminAnchor = document.getElementById("yt-admin-inline-card");
 
-    // لو مش أدمن أو تاج الأدمن مقفول: امسح البوكس ومتظهرهوش أبداً
     if (!isAdmin || !adminAnchor) {
       if (existingBox) existingBox.remove();
       return;
@@ -1593,14 +1580,10 @@ if (document.readyState === "loading") {
     box.style.cssText =
       "margin:16px auto;max-width:960px;padding:16px;border:1px solid #a855f7;border-radius:14px;background:#0f172a;color:#f8fafc;font-family:inherit;";
     box.innerHTML = `
-      <h4 style="margin:0 0 10px;font-size:15px;font-weight:bold;color:#c084fc;">📝 مولد التقييمات من الكتاب PDF (كل 3 فترات في تقييم)</h4>
+      <h4 style="margin:0 0 10px;font-size:15px;font-weight:bold;color:#c084fc;">📝 مولد التقييمات من الكتاب Word (.docx) — كل 3 فترات في تقييم</h4>
       <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
-        <input id="p3-pdf-file" type="file" accept="application/pdf" style="font-size:12px;color:#e2e8f0;" />
-        <label style="font-size:12px;">
-          ابدأ من صفحة (لتخطي المقدمة):
-          <input id="p3-start-page" type="number" min="1" value="1" style="width:60px;padding:4px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#fff;" />
-        </label>
-        <input id="p3-book-title" type="text" placeholder="اسم الكتاب (اختياري)" style="padding:5px 10px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#fff;font-size:12px;" />
+        <input id="p3-docx-file" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" style="font-size:12px;color:#e2e8f0;" />
+        <input id="p3-book-title" type="text" placeholder="اسم الكتاب (مثال: التاريخ الوطني)" style="padding:5px 10px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#fff;font-size:12px;" />
         <button id="p3-run-btn" type="button" style="background:#9333ea;color:#fff;border:none;border-radius:8px;padding:7px 14px;font-size:12px;font-weight:bold;cursor:pointer;">تقسيم وإنشاء التقييمات</button>
       </div>
       <div id="p3-status" style="margin-top:10px;font-size:12px;color:#94a3b8;"></div>
@@ -1609,33 +1592,25 @@ if (document.readyState === "loading") {
     adminAnchor.insertAdjacentElement("afterend", box);
 
     document.getElementById("p3-run-btn").addEventListener("click", async () => {
-      const fileInput = document.getElementById("p3-pdf-file");
-      const startPage = Math.max(1, Number(document.getElementById("p3-start-page").value) || 1);
-      const bookTitle = (document.getElementById("p3-book-title").value || "").trim() || "تقييم الكتاب";
+      const fileInput = document.getElementById("p3-docx-file");
+      const bookTitle = (document.getElementById("p3-book-title").value || "").trim() || "التاريخ الوطني";
       const status = document.getElementById("p3-status");
 
       if (!fileInput.files || !fileInput.files[0]) {
-        status.textContent = "⚠️ اختار ملف PDF الأول.";
+        status.textContent = "⚠️ اختار ملف Word (.docx) الأول.";
         return;
       }
 
-      status.textContent = "⏳ جاري قراءة الكتاب وتخطي المقدمة...";
+      status.textContent = "⏳ جاري قراءة ملف الـ Word وتقسيم الفترات...";
       try {
-        const pdfjsLib = await loadPdfJs();
+        const mammoth = await loadMammoth();
         const arrayBuf = await fileInput.files[0].arrayBuffer();
-        const pdf = await pdfjsLib.getDocument({ data: arrayBuf }).promise;
-
-        let fullText = "";
-        for (let p = startPage; p <= pdf.numPages; p++) {
-          const page = await pdf.getPage(p);
-          const content = await page.getTextContent();
-          const pageText = content.items.map((it) => it.str).join(" ");
-          fullText += "\n" + pageText;
-        }
+        const result = await mammoth.extractRawText({ arrayBuffer: arrayBuf });
+        const fullText = result.value || "";
 
         const periods = splitIntoPeriods(fullText);
         if (periods.length === 0) {
-          status.textContent = "⚠️ ملقيتش كلمة (الفترة / فترة) في الصفحات دي. اتأكد من رقم صفحة البداية.";
+          status.textContent = "⚠️ ملقيتش كلمة (الفترة الأولى / الثانية / الثالثة) في الملف.";
           return;
         }
 
@@ -1647,8 +1622,8 @@ if (document.readyState === "loading") {
           created.push({
             id: `eval_${now}_${evalIndex}`,
             title: `${bookTitle} - تقييم ${evalIndex} (${group.map((g) => g.title).join(" + ")})`,
-         questions: [],
             content: group.map((g) => g.body).join("\n\n---\n\n"),
+            questions: [],
             periodsCount: group.length,
             createdAt: new Date().toISOString(),
           });
@@ -1663,6 +1638,7 @@ if (document.readyState === "loading") {
   }
 
   setInterval(injectTool, 2000);
+
 })();
 // === إضافة أداة عرض ومسح سجل الإشعارات (مربوطة تلقائياً بـ Supabase) ===
 (function initNotificationsHistoryTool() {
