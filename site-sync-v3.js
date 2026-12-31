@@ -2094,4 +2094,4 @@ if (document.readyState === "loading") {
 
   setInterval(injectEssayBoxes, 1500);
 })();
-})();
+})
