@@ -1532,20 +1532,38 @@ if (document.readyState === "loading") {
     return periods;
   }
   
+ function sanitizeAssessments(list) {
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter((item) => item && typeof item === "object")
+      .map((item, idx) => ({
+        ...item,
+        id: item.id || `eval_${Date.now()}_${idx}`,
+        title: item.title || `تقييم ${idx + 1}`,
+        questions: Array.isArray(item.questions) ? item.questions : [],
+      }));
+  }
 
   function saveAssessments(newItems) {
-    let existing = [];
     try {
-      existing = JSON.parse(localStorage.getItem(ASSESSMENTS_KEY) || "[]");
-      if (!Array.isArray(existing)) existing = [];
-    } catch {
-      existing = [];
+      let existing = [];
+      try {
+        existing = JSON.parse(localStorage.getItem(ASSESSMENTS_KEY) || "[]");
+        if (!Array.isArray(existing)) existing = [];
+      } catch {
+        existing = [];
+      }
+      const safeExisting = sanitizeAssessments(existing);
+      const safeNew = sanitizeAssessments(newItems);
+      const merged = [...safeExisting, ...safeNew];
+      localStorage.setItem(ASSESSMENTS_KEY, JSON.stringify(merged));
+      window.dispatchEvent(new Event("storage"));
+    } catch (err) {
+      console.error("خطأ أثناء حفظ التقييمات:", err);
+      alert("حدث خطأ أثناء معالجة ملف الـ PDF. لم يتم حفظ بيانات تالفة.");
     }
-    const merged = [...existing, ...newItems];
-    localStorage.setItem(ASSESSMENTS_KEY, JSON.stringify(merged));
-    window.dispatchEvent(new Event("storage"));
   }
-  function injectTool() {
+
     const existingBox = document.getElementById("aladham-3periods-tool");
     const isAdmin = Boolean(window.aladhamSync?.isAdminAuthenticated?.());
     const adminAnchor = document.getElementById("yt-admin-inline-card");
@@ -2100,26 +2118,3 @@ if (document.readyState === "loading") {
 
   setInterval(injectEssayBoxes, 1500);
 })();
-function sanitizeAssessments(list) {
-  if (!Array.isArray(list)) return [];
-  return list
-    .filter(item => item && typeof item === "object")
-    .map((item, idx) => ({
-      ...item,
-      id: item.id || `eval_${Date.now()}_${idx}`,
-      title: item.title || `تقييم ${idx + 1}`,
-      questions: Array.isArray(item.questions) ? item.questions : []
-    }));
-}
-2. تغليف عملية الحفظ بـ try / catch
-أي سطر بيحفظ aladham_assessments_v2 في localStorage أو Supabase، خليه بالشكل ده:
-
-JavaScript
-try {
-  const safeData = sanitizeAssessments(generatedAssessments);
-  localStorage.setItem("aladham_assessments_v2", JSON.stringify(safeData));
-  // هنا كود الرفع لـ Supabase باستخدام safeData بدل generatedAssessments
-} catch (err) {
-  console.error("خطأ أثناء حفظ التقييمات:", err);
-  alert("حدث خطأ أثناء معالجة ملف الـ PDF. لم يتم حفظ بيانات تالفة.");
-}
