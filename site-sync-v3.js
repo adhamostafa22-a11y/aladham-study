@@ -1529,8 +1529,7 @@ if (document.readyState === "loading") {
     }
     return periods;
   }
-
-  function sanitizeAssessments(list) {
+function sanitizeAssessments(list) {
     if (!Array.isArray(list)) return [];
     return list
       .filter((item) => item && typeof item === "object")
@@ -1538,11 +1537,14 @@ if (document.readyState === "loading") {
         ...item,
         id: item.id || `eval_${Date.now()}_${idx}`,
         title: item.title || `تقييم ${idx + 1}`,
+        grade: item.grade || "grade2",
+        track: item.track || "all",
+        enabled: item.enabled !== false,
         questions: Array.isArray(item.questions) ? item.questions : [],
       }));
   }
 
-  function saveAssessments(newItems) {
+  async function saveAssessments(newItems) {
     try {
       let existing = [];
       try {
@@ -1554,13 +1556,24 @@ if (document.readyState === "loading") {
       const safeExisting = sanitizeAssessments(existing);
       const safeNew = sanitizeAssessments(newItems);
       const merged = [...safeExisting, ...safeNew];
+
       localStorage.setItem(ASSESSMENTS_KEY, JSON.stringify(merged));
       window.dispatchEvent(new Event("storage"));
+
+      // رفع مباشر لـ Supabase عشان التقييمات متتمسحش وتظهر عند كل الطلاب فوراً
+      if (typeof writeRows === "function") {
+        await writeRows([{ storage_key: ASSESSMENTS_KEY, value: merged }]);
+      }
+      if (typeof notifyApp === "function") {
+        notifyApp(ASSESSMENTS_KEY);
+      }
     } catch (err) {
       console.error("خطأ أثناء حفظ التقييمات:", err);
-      alert("حدث خطأ أثناء معالجة ملف الـ Word. لم يتم حفظ بيانات تالفة.");
+      alert("حدث خطأ أثناء معالجة أو حفظ التقييمات.");
     }
   }
+
+  
 
   function injectTool() {
     const existingBox = document.getElementById("aladham-3periods-tool");
