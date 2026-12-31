@@ -1998,3 +1998,98 @@ if (document.readyState === "loading") {
   filterOldCheats();
   setInterval(filterOldCheats, 1500);
 })();
+// === إضافة مربع كتابة إجابة للأسئلة المقالي + حفظ تلقائي ===
+(function initEssayAnswerBoxes() {
+  const ESSAY_STORAGE_KEY = "aladham_essay_answers_v1";
+
+  function readAnswers() {
+    try {
+      return JSON.parse(localStorage.getItem(ESSAY_STORAGE_KEY) || "{}");
+    } catch {
+      return {};
+    }
+  }
+
+  function saveAnswer(qKey, text) {
+    const all = readAnswers();
+    all[qKey] = text;
+    localStorage.setItem(ESSAY_STORAGE_KEY, JSON.stringify(all));
+  }
+
+  function injectEssayBoxes() {
+    // بنلقط عناصر الأسئلة في الصفحة
+    const candidates = document.querySelectorAll("div, section, li, article");
+    const saved = readAnswers();
+
+    candidates.forEach((el, idx) => {
+      // نتجاهل العناصر اللي فيها مربع كتابة أصلاً أو العناصر الكبيرة جداً
+      if (el.dataset.essayInjected) return;
+      if (el.querySelector("textarea, .aladham-essay-box")) return;
+      if (el.children.length > 8) return;
+
+      const text = (el.innerText || "").trim();
+      if (text.length < 10 || text.length > 500) return;
+
+      // شروط إن العنصر ده سؤال مقالي
+      const isEssay =
+        /مقالي|اكتب\s*مقال|تحدث\s*عن|ناقش|اشرح|علل|بم\s*تفسر|ما\s*النتائج|دلل\s*على/.test(text);
+      if (!isEssay) return;
+
+      // نتأكد إننا بنحقن في أصغر عنصر بيحتوي السؤال مش الأب الكبير
+      const hasMatchingChild = Array.from(el.children).some((ch) =>
+        /مقالي|اكتب\s*مقال|تحدث\s*عن|ناقش|اشرح|علل|بم\s*تفسر|ما\s*النتائج|دلل\s*على/.test(
+          ch.innerText || ""
+        )
+      );
+      if (hasMatchingChild) return;
+
+      el.dataset.essayInjected = "true";
+      const qKey = "q_" + text.slice(0, 60).replace(/\s+/g, "_") + "_" + idx;
+
+      const box = document.createElement("div");
+      box.className = "aladham-essay-box";
+      box.dir = "rtl";
+      box.style.cssText =
+        "margin-top:10px;padding:12px;border:1px solid #475569;border-radius:10px;background:#0f172a;";
+
+      box.innerHTML = `
+        <label style="display:block;font-size:12px;color:#93c5fd;margin-bottom:6px;font-weight:bold;">
+          ✍️ اكتب إجابتك / المقال هنا:
+        </label>
+        <textarea rows="5" placeholder="ابدأ الكتابة هنا..." style="width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#f8fafc;font-family:inherit;font-size:13px;line-height:1.7;resize:vertical;"></textarea>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
+          <span class="essay-words" style="font-size:11px;color:#94a3b8;">0 كلمة</span>
+          <button type="button" class="essay-save-btn" style="background:#16a34a;color:#fff;border:none;border-radius:6px;padding:5px 12px;font-size:12px;font-weight:bold;cursor:pointer;">حفظ الإجابة</button>
+        </div>
+      `;
+
+      const textarea = box.querySelector("textarea");
+      const counter = box.querySelector(".essay-words");
+      const saveBtn = box.querySelector(".essay-save-btn");
+
+      // استرجاع الإجابة المحفوظة لو موجودة
+      if (saved[qKey]) {
+        textarea.value = saved[qKey];
+        const w = saved[qKey].trim() ? saved[qKey].trim().split(/\s+/).length : 0;
+        counter.textContent = `${w} كلمة`;
+      }
+
+      textarea.addEventListener("input", () => {
+        const val = textarea.value;
+        const w = val.trim() ? val.trim().split(/\s+/).length : 0;
+        counter.textContent = `${w} كلمة`;
+        saveAnswer(qKey, val);
+      });
+
+      saveBtn.addEventListener("click", () => {
+        saveAnswer(qKey, textarea.value);
+        saveBtn.textContent = "تم الحفظ ✓";
+        setTimeout(() => (saveBtn.textContent = "حفظ الإجابة"), 1500);
+      });
+
+      el.appendChild(box);
+    });
+  }
+
+  setInterval(injectEssayBoxes, 1500);
+})();
