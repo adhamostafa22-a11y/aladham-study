@@ -1490,7 +1490,7 @@ if (document.readyState === "loading") {
   injectYouTubeFormInsideAdmin();
 }
 })();
-// === عارض الكتاب الإلكتروني التفاعلي (PDF Viewer + حل تفاعلي) ===
+// === نظام الكتب والتقييمات التفاعلية (غلاف + تقسيم كل 3 فترات + تفاعل جوه صفحة الـ PDF) ===
 (function initInteractivePdfBook() {
   const BOOK_KEY = "aladham_interactive_books_v1";
   const ANSWERS_KEY = "aladham_book_answers_v1";
@@ -1510,172 +1510,214 @@ if (document.readyState === "loading") {
     });
   }
 
-  async function parsePdfBook(file, bookTitle, startPage = 4) {
+  // اكتشاف اسم المادة تلقائياً من أول صفحتين أو اسم الملف
+  function detectSubject(text, fileName) {
+    const combined = `${text} ${fileName}`;
+    if (/تاريخ|History/i.test(combined)) return "التاريخ الوطني";
+    if (/عربي|لغة عربية|Arabic/i.test(combined)) return "اللغة العربية";
+    if (/إنجليزي|انجليزي|English/i.test(combined)) return "اللغة الإنجليزية";
+    if (/فلسفة|منطق/i.test(combined)) return "الفلسفة";
+    if (/جغرافيا/i.test(combined)) return "الجغرافيا";
+    return "تقييمات";
+  }
+
+  // تقسيم الـ PDF تلقائياً: كل 3 فترات = تقييم مستقل بغلاف الكتاب
+  async function parsePdfIntoGroupedAssessments(file, customCoverDataUrl, startPage = 4) {
     const pdfjsLib = await loadPdfJs();
     const arrayBuf = await file.arrayBuffer();
     const pdf = await pdfjsLib.getDocument({ data: arrayBuf }).promise;
 
-    const coverPage = await pdf.getPage(1);
-    const coverViewport = coverPage.getViewport({ scale: 0.6 });
-    const coverCanvas = document.createElement("canvas");
-    coverCanvas.width = coverViewport.width;
-    coverCanvas.height = coverViewport.height;
-    await coverPage.render({
-      canvasContext: coverCanvas.getContext("2d"),
-      viewport: coverViewport,
-    }).promise;
-    const coverDataUrl = coverCanvas.toDataURL("image/jpeg", 0.7);
+    // 1. غلاف الكتاب (صورة مخصصة من الأدمن أو صفحة 1 من الـ PDF)
+    let coverDataUrl = customCoverDataUrl;
+    let firstPagesText = "";
+    const p1 = await pdf.getPage(1);
+    const p1Text = await p1.getTextContent();
+    firstPagesText = p1Text.items.map((it) => it.str).join(" ");
 
-    const pagesData = [];
-    const maxPages = Math.min(pdf.numPages, startPage + 30);
+    if (!coverDataUrl) {
+      const cvp = p1.getViewport({ scale: 0.6 });
+      const cCanvas = document.createElement("canvas");
+      cCanvas.width = cvp.width;
+      cCanvas.height = cvp.height;
+      await p1.render({ canvasContext: cCanvas.getContext("2d"), viewport: cvp }).promise;
+      coverDataUrl = cCanvas.toDataURL("image/jpeg", 0.7);
+    }
+
+    const subject = detectSubject(firstPagesText, file.name);
+
+    // 2. قراءة الصفحات وتقسيمها لـ "فترات"
+    const periods = [];
+    let currentPeriod = null;
+    const maxPages = Math.min(pdf.numPages, startPage + 45);
+
     for (let p = startPage; p <= maxPages; p++) {
       const page = await pdf.getPage(p);
-      const textContent = await page.getTextContent();
-      const text = textContent.items.map((it) => it.str).join(" ");
+      const tc = await page.getTextContent();
+      const text = tc.items.map((it) => it.str).join(" ");
 
-      let label = `صفحة ${p}`;
-      if (/الفتر[ةه]|الفرت[ةه]/.test(text)) {
-        if (/الاول|الأول/.test(text)) label = `الفترة الأولى (ص ${p})`;
-        else if (/الثاني|الثانية/.test(text)) label = `الفترة الثانية (ص ${p})`;
-        else if (/الثالث|الثالثة/.test(text)) label = `الفترة الثالثة (ص ${p})`;
-        else label = `فترة جديدة (ص ${p})`;
-      }
-
-      const vp = page.getViewport({ scale: 1.1 });
+      // تصوير الصفحة عشان تفضل بنفس شكل الكتاب الأبيض وتنسيقه الأصلي
+      const vp = page.getViewport({ scale: 1.15 });
       const canvas = document.createElement("canvas");
       canvas.width = vp.width;
       canvas.height = vp.height;
       await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+      const pageImg = canvas.toDataURL("image/jpeg", 0.7);
 
-      pagesData.push({
-        pageNumber: p,
-        label,
-        image: canvas.toDataURL("image/jpeg", 0.65),
+      const isNewPeriod = /(?:الفتر[ةه]|الفرت[ةه]|فتر[ةه]|فرت[ةه])/.test(text);
+      if (isNewPeriod || !currentPeriod) {
+        if (currentPeriod) periods.push(currentPeriod);
+        let pTitle = `فترة (ص ${p})`;
+        if (/الاول|الأول/.test(text)) pTitle = "الفترة الأولى";
+        else if (/الثاني|الثانية/.test(text)) pTitle = "الفترة الثانية";
+        else if (/الثالث|الثالثة/.test(text)) pTitle = "الفترة الثالثة";
+        currentPeriod = { title: pTitle, pages: [{ pageNumber: p, image: pageImg }] };
+      } else {
+        currentPeriod.pages.push({ pageNumber: p, image: pageImg });
+      }
+    }
+    if (currentPeriod) periods.push(currentPeriod);
+
+    // 3. تجميع كل 3 فترات مع بعض في تقييم واحد
+    const assessments = [];
+    const now = Date.now();
+    for (let i = 0; i < periods.length; i += 3) {
+      const group = periods.slice(i, i + 3);
+      const evalNum = Math.floor(i / 3) + 1;
+      const allPages = group.flatMap((g) => g.pages);
+      const periodNames = group.map((g) => g.title).join(" + ");
+
+      assessments.push({
+        id: `eval_${now}_${evalNum}`,
+        subject,
+        title: `${subject} - تقييم ${evalNum}`,
+        subtitle: periodNames,
+        cover: coverDataUrl,
+        pages: allPages,
+        grade: "grade2",
+        track: "all",
+        enabled: true,
+        createdAt: new Date().toISOString(),
       });
     }
 
-    return {
-      id: `book_${Date.now()}`,
-      title: bookTitle || "كتاب التقييمات",
-      cover: coverDataUrl,
-      pages: pagesData,
-      grade: "grade2",
-      track: "all",
-      enabled: true,
-      createdAt: new Date().toISOString(),
-    };
+    return assessments;
   }
 
-  function openInteractiveReader(book) {
+  // فتح صفحة الـ PDF التفاعلية (الطالب يقدر يعلّم/يختار/يكتب جوه الصفحة نفسها!)
+  function openInteractiveReader(assessment) {
     const existing = document.getElementById("aladham-reader-modal");
     if (existing) existing.remove();
 
     let currentIdx = 0;
     const savedAll = JSON.parse(localStorage.getItem(ANSWERS_KEY) || "{}");
-    const bookAnswers = savedAll[book.id] || {};
+    const evalPins = savedAll[assessment.id] || {}; // { pageNumber: [ {x, y, type, text} ] }
 
     const modal = document.createElement("div");
     modal.id = "aladham-reader-modal";
     modal.dir = "rtl";
     modal.style.cssText =
-      "position:fixed;inset:0;z-index:99999;background:rgba(2,6,23,0.95);color:#f8fafc;display:flex;flex-direction:column;font-family:inherit;overflow:hidden;";
+      "position:fixed;inset:0;z-index:99999;background:rgba(2,6,23,0.96);color:#f8fafc;display:flex;flex-direction:column;font-family:inherit;overflow:hidden;";
 
     modal.innerHTML = `
-      <div style="padding:12px 20px;background:#0f172a;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;">
+      <div style="padding:10px 16px;background:#0f172a;border-bottom:1px solid #334155;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
         <div>
-          <strong style="color:#c084fc;font-size:16px;">📘 ${book.title}</strong>
-          <span id="reader-page-label" style="margin-right:12px;font-size:13px;color:#94a3b8;"></span>
+          <strong style="color:#c084fc;font-size:15px;">📘 ${assessment.title}</strong>
+          <span id="reader-page-label" style="margin-right:10px;font-size:12px;color:#94a3b8;"></span>
         </div>
-        <div style="display:flex;gap:8px;align-items:center;">
-          <button id="reader-prev" style="padding:6px 12px;border-radius:8px;border:none;background:#334155;color:#fff;cursor:pointer;">السابق</button>
-          <button id="reader-next" style="padding:6px 12px;border-radius:8px;border:none;background:#7c3aed;color:#fff;cursor:pointer;">التالي</button>
-          <button id="reader-close" style="padding:6px 12px;border-radius:8px;border:none;background:#dc2626;color:#fff;cursor:pointer;">إغلاق ✖</button>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <span style="font-size:12px;color:#cbd5e1;">اضغط جوه الصفحة للتحديد:</span>
+          <button id="tool-check" style="padding:5px 10px;border-radius:6px;border:2px solid #22c55e;background:#14532d;color:#fff;font-size:12px;cursor:pointer;">✅ علامة صح</button>
+          <button id="tool-circle" style="padding:5px 10px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#fff;font-size:12px;cursor:pointer;">⭕ دائرة</button>
+          <button id="tool-undo" style="padding:5px 10px;border-radius:6px;border:none;background:#475569;color:#fff;font-size:12px;cursor:pointer;">↩️ تراجع</button>
+          <button id="reader-prev" style="padding:5px 10px;border-radius:6px;border:none;background:#334155;color:#fff;font-size:12px;cursor:pointer;">السابق</button>
+          <button id="reader-next" style="padding:5px 10px;border-radius:6px;border:none;background:#7c3aed;color:#fff;font-size:12px;cursor:pointer;">التالي</button>
+          <button id="reader-close" style="padding:5px 10px;border-radius:6px;border:none;background:#dc2626;color:#fff;font-size:12px;cursor:pointer;">إغلاق ✖</button>
         </div>
       </div>
-      <div style="flex:1;display:flex;flex-wrap:wrap;overflow:auto;gap:16px;padding:16px;justify-content:center;">
-        <div style="flex:2;min-width:300px;max-width:750px;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,0.4);">
-          <img id="reader-img" style="width:100%;display:block;" alt="صفحة الكتاب" />
-        </div>
-        <div style="flex:1;min-width:260px;max-width:380px;background:#0f172a;border:1px solid #334155;border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:14px;height:fit-content;">
-          <h4 style="margin:0;color:#38bdf8;">✍️ ورقة الإجابة التفاعلية</h4>
-          <p style="margin:0;font-size:12px;color:#94a3b8;">اختر إجابة الأسئلة الظاهرة في الصفحة دي، أو اكتب المقالي — إجابتك بتتحفظ تلقائياً:</p>
-          <div id="reader-mcq-box" style="display:flex;flex-direction:column;gap:10px;"></div>
-          <div>
-            <label style="font-size:12px;color:#cbd5e1;display:block;margin-bottom:4px;">إجابة الأسئلة المقالية في الصفحة:</label>
-            <textarea id="reader-essay" rows="4" placeholder="اكتب إجابتك هنا..." style="width:100%;padding:8px;border-radius:8px;border:1px solid #475569;background:#1e293b;color:#fff;font-size:13px;resize:vertical;"></textarea>
-          </div>
-          <button id="reader-save" style="background:#16a34a;color:#fff;border:none;border-radius:8px;padding:9px;font-weight:bold;cursor:pointer;">💾 حفظ إجاباتي في الصفحة</button>
-          <div id="reader-save-msg" style="font-size:12px;color:#4ade80;"></div>
+      <div style="flex:1;overflow:auto;display:flex;justify-content:center;align-items:flex-start;padding:16px;">
+        <div id="page-stage" style="position:relative;max-width:780px;width:100%;background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,0.5);cursor:crosshair;">
+          <img id="reader-img" style="width:100%;display:block;pointer-events:none;user-select:none;" alt="صفحة التقييم" />
+          <div id="pins-layer" style="position:absolute;inset:0;"></div>
         </div>
       </div>
     `;
 
     document.body.appendChild(modal);
 
-    function renderCurrent() {
-      const page = book.pages[currentIdx];
-      document.getElementById("reader-img").src = page.image;
-      document.getElementById("reader-page-label").textContent = `${page.label} — (${currentIdx + 1} / ${book.pages.length})`;
+    let activeTool = "check";
+    const btnCheck = document.getElementById("tool-check");
+    const btnCircle = document.getElementById("tool-circle");
 
-      const pAns = bookAnswers[page.pageNumber] || { mcq: {}, essay: "" };
-      const mcqBox = document.getElementById("reader-mcq-box");
-      mcqBox.innerHTML = "";
+    function updateToolUI() {
+      btnCheck.style.border = activeTool === "check" ? "2px solid #22c55e" : "1px solid #475569";
+      btnCircle.style.border = activeTool === "circle" ? "2px solid #38bdf8" : "1px solid #475569";
+    }
+    btnCheck.onclick = () => { activeTool = "check"; updateToolUI(); };
+    btnCircle.onclick = () => { activeTool = "circle"; updateToolUI(); };
 
-      [1, 2, 3, 4].forEach((qNum) => {
-        const row = document.createElement("div");
-        row.style.cssText = "display:flex;align-items:center;justify-content:space-between;background:#1e293b;padding:8px 10px;border-radius:8px;";
-        const opts = ["أ", "ب", "ج", "د"]
-          .map((opt) => {
-            const active = pAns.mcq?.[qNum] === opt;
-            return `<button type="button" data-q="${qNum}" data-opt="${opt}" style="width:32px;height:32px;border-radius:6px;border:1px solid ${active ? "#a855f7" : "#475569"};background:${active ? "#7c3aed" : "#0f172a"};color:#fff;font-weight:bold;cursor:pointer;">${opt}</button>`;
-          })
-          .join("");
-        row.innerHTML = `<span style="font-size:13px;">سؤال ${qNum}:</span><div style="display:flex;gap:6px;">${opts}</div>`;
-        mcqBox.appendChild(row);
+    function renderPins() {
+      const page = assessment.pages[currentIdx];
+      const layer = document.getElementById("pins-layer");
+      layer.innerHTML = "";
+      const pins = evalPins[page.pageNumber] || [];
+      pins.forEach((pin) => {
+        const el = document.createElement("div");
+        el.style.cssText = `position:absolute;left:${pin.x}%;top:${pin.y}%;transform:translate(-50%,-50%);pointer-events:none;font-weight:bold;`;
+        if (pin.type === "check") {
+          el.textContent = "✔";
+          el.style.cssText += "font-size:24px;color:#16a34a;text-shadow:0 0 4px #fff;";
+        } else {
+          el.style.cssText += "width:28px;height:28px;border:3px solid #0284c7;border-radius:50%;";
+        }
+        layer.appendChild(el);
       });
-
-      mcqBox.querySelectorAll("button").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const q = btn.getAttribute("data-q");
-          const o = btn.getAttribute("data-opt");
-          pAns.mcq = pAns.mcq || {};
-          pAns.mcq[q] = o;
-          bookAnswers[page.pageNumber] = pAns;
-          renderCurrent();
-        });
-      });
-
-      document.getElementById("reader-essay").value = pAns.essay || "";
-      document.getElementById("reader-save-msg").textContent = "";
     }
 
-    document.getElementById("reader-save").addEventListener("click", () => {
-      const page = book.pages[currentIdx];
-      const pAns = bookAnswers[page.pageNumber] || { mcq: {}, essay: "" };
-      pAns.essay = document.getElementById("reader-essay").value;
-      bookAnswers[page.pageNumber] = pAns;
-      savedAll[book.id] = bookAnswers;
+    function savePins() {
+      savedAll[assessment.id] = evalPins;
       localStorage.setItem(ANSWERS_KEY, JSON.stringify(savedAll));
-      document.getElementById("reader-save-msg").textContent = "✅ تم حفظ إجاباتك للصفحة دي بنجاح!";
+    }
+
+    document.getElementById("page-stage").addEventListener("click", (e) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / rect.width) * 100;
+      const y = ((e.clientY - rect.top) / rect.height) * 100;
+      const page = assessment.pages[currentIdx];
+      evalPins[page.pageNumber] = evalPins[page.pageNumber] || [];
+      evalPins[page.pageNumber].push({ x, y, type: activeTool });
+      savePins();
+      renderPins();
     });
 
-    document.getElementById("reader-prev").addEventListener("click", () => {
-      if (currentIdx > 0) {
-        currentIdx--;
-        renderCurrent();
+    document.getElementById("tool-undo").onclick = () => {
+      const page = assessment.pages[currentIdx];
+      if (evalPins[page.pageNumber]?.length) {
+        evalPins[page.pageNumber].pop();
+        savePins();
+        renderPins();
       }
-    });
-    document.getElementById("reader-next").addEventListener("click", () => {
-      if (currentIdx < book.pages.length - 1) {
-        currentIdx++;
-        renderCurrent();
-      }
-    });
-    document.getElementById("reader-close").addEventListener("click", () => modal.remove());
+    };
+
+    function renderCurrent() {
+      const page = assessment.pages[currentIdx];
+      document.getElementById("reader-img").src = page.image;
+      document.getElementById("reader-page-label").textContent =
+        `${assessment.subtitle} | صفحة ${currentIdx + 1} من ${assessment.pages.length}`;
+      renderPins();
+    }
+
+    document.getElementById("reader-prev").onclick = () => {
+      if (currentIdx > 0) { currentIdx--; renderCurrent(); }
+    };
+    document.getElementById("reader-next").onclick = () => {
+      if (currentIdx < assessment.pages.length - 1) { currentIdx++; renderCurrent(); }
+    };
+    document.getElementById("reader-close").onclick = () => modal.remove();
 
     renderCurrent();
   }
 
+  // حقن أداة الرفع للأدمن + عرض التقييمات فوق عند قسم التقييمات للطلاب
   function injectUI() {
     const isAdmin = Boolean(window.aladhamSync?.isAdminAuthenticated?.());
     const adminAnchor = document.getElementById("yt-admin-inline-card");
@@ -1687,12 +1729,12 @@ if (document.readyState === "loading") {
       box.style.cssText =
         "margin:16px auto;max-width:960px;padding:16px;border:1px solid #38bdf8;border-radius:14px;background:#0f172a;color:#f8fafc;";
       box.innerHTML = `
-        <h4 style="margin:0 0 10px;color:#38bdf8;">📘 رفع كتاب التقييمات PDF (تفاعلي بالغلاف الأصلي)</h4>
+        <h4 style="margin:0 0 10px;color:#38bdf8;">📘 مولد التقييمات التفاعلية من PDF (كل 3 فترات = تقييم)</h4>
         <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
-          <input id="bk-pdf-file" type="file" accept="application/pdf" style="font-size:12px;" />
-          <input id="bk-title" type="text" placeholder="اسم الكتاب (مثال: تقييمات التاريخ الوطني)" style="padding:6px 10px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#fff;font-size:12px;" />
-          <input id="bk-start" type="number" value="4" min="1" style="width:70px;padding:6px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#fff;font-size:12px;" title="رقم صفحة البداية" />
-          <button id="bk-upload-btn" style="background:#0284c7;color:#fff;border:none;border-radius:8px;padding:7px 14px;font-weight:bold;cursor:pointer;">تحويل لكتاب تفاعلي</button>
+          <label style="font-size:12px;">ملف PDF: <input id="bk-pdf-file" type="file" accept="application/pdf" style="font-size:12px;" /></label>
+          <label style="font-size:12px;">غلاف (اختياري): <input id="bk-cover-file" type="file" accept="image/*" style="font-size:12px;" /></label>
+          <label style="font-size:12px;">ابدأ من صفحة: <input id="bk-start" type="number" value="4" min="1" style="width:65px;padding:5px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#fff;font-size:12px;" /></label>
+          <button id="bk-upload-btn" style="background:#0284c7;color:#fff;border:none;border-radius:8px;padding:7px 14px;font-weight:bold;cursor:pointer;">تقسيم وإنشاء التقييمات التفاعلية</button>
         </div>
         <div id="bk-status" style="margin-top:8px;font-size:12px;color:#94a3b8;"></div>
       `;
@@ -1700,20 +1742,27 @@ if (document.readyState === "loading") {
 
       document.getElementById("bk-upload-btn").addEventListener("click", async () => {
         const file = document.getElementById("bk-pdf-file").files?.[0];
-        const title = document.getElementById("bk-title").value.trim() || "تقييمات التاريخ الوطني";
+        const coverFile = document.getElementById("bk-cover-file").files?.[0];
         const startPage = Math.max(1, parseInt(document.getElementById("bk-start").value || "4", 10));
         const status = document.getElementById("bk-status");
-        if (!file) {
-          status.textContent = "⚠️ اختار ملف PDF الأول.";
-          return;
-        }
-        status.textContent = "⏳ جاري تصوير الغلاف وتقسيم الصفحات لفترات تفاعلية...";
+        if (!file) { status.textContent = "⚠️ اختار ملف PDF الأول."; return; }
+
+        status.textContent = "⏳ جاري قراءة الغلاف وتجميع كل 3 فترات في تقييم تفاعلي...";
         try {
-          const book = await parsePdfBook(file, title, startPage);
-          const allBooks = JSON.parse(localStorage.getItem(BOOK_KEY) || "[]");
-          allBooks.unshift(book);
-          localStorage.setItem(BOOK_KEY, JSON.stringify(allBooks));
-          status.textContent = `✅ تم نشر "${book.title}" بعدد ${book.pages.length} صفحة تفاعلية بالغلاف الأصلي!`;
+          let customCover = null;
+          if (coverFile) {
+            customCover = await new Promise((res) => {
+              const r = new FileReader();
+              r.onload = () => res(r.result);
+              r.readAsDataURL(coverFile);
+            });
+          }
+
+          const newAssessments = await parsePdfIntoGroupedAssessments(file, customCover, startPage);
+          const all = JSON.parse(localStorage.getItem(BOOK_KEY) || "[]");
+          const merged = [...newAssessments, ...all];
+          localStorage.setItem(BOOK_KEY, JSON.stringify(merged));
+          status.textContent = `✅ تم إنشاء ${newAssessments.length} تقييم تفاعلي لـ "${newAssessments[0]?.subject || "المادة"}" (كل 3 فترات في تقييم)!`;
           renderBooksShelf();
         } catch (err) {
           status.textContent = "❌ حصل خطأ: " + (err.message || err);
@@ -1725,33 +1774,46 @@ if (document.readyState === "loading") {
   }
 
   function renderBooksShelf() {
-    const books = JSON.parse(localStorage.getItem(BOOK_KEY) || "[]");
+    const items = JSON.parse(localStorage.getItem(BOOK_KEY) || "[]");
     let shelf = document.getElementById("aladham-books-shelf");
-    if (books.length === 0) {
+    if (items.length === 0) {
       if (shelf) shelf.remove();
       return;
     }
+
     if (!shelf) {
       shelf = document.createElement("div");
       shelf.id = "aladham-books-shelf";
       shelf.dir = "rtl";
       shelf.style.cssText =
-        "margin:20px auto;max-width:1000px;padding:16px;display:flex;flex-wrap:wrap;gap:16px;justify-content:center;";
-      document.body.appendChild(shelf);
+        "margin:16px auto;max-width:1050px;padding:16px;display:flex;flex-wrap:wrap;gap:14px;justify-content:center;";
+
+      // نحاول نحطه فوق عند قسم التقييمات مباشرةً
+      const headings = Array.from(document.querySelectorAll("h1,h2,h3,h4,div"));
+      const evalSection = headings.find((el) =>
+        /التقييمات والاختبارات/.test(el.textContent || "") && el.textContent.length < 60
+      );
+      if (evalSection && evalSection.parentElement) {
+        evalSection.parentElement.insertBefore(shelf, evalSection.nextSibling);
+      } else {
+        document.body.insertBefore(shelf, document.body.firstChild);
+      }
     }
+
     shelf.innerHTML = "";
-    books.forEach((book) => {
+    items.forEach((item) => {
       const card = document.createElement("div");
       card.style.cssText =
-        "width:220px;background:#0f172a;border:1px solid #334155;border-radius:12px;overflow:hidden;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,0.3);transition:transform 0.2s;";
+        "width:190px;background:#0f172a;border:1px solid #334155;border-radius:12px;overflow:hidden;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,0.3);";
       card.innerHTML = `
-        <img src="${book.cover}" style="width:100%;height:260px;object-fit:cover;display:block;" alt="${book.title}" />
+        <img src="${item.cover}" style="width:100%;height:220px;object-fit:cover;display:block;" alt="${item.title}" />
         <div style="padding:10px;text-align:center;">
-          <div style="font-weight:bold;color:#f8fafc;font-size:14px;margin-bottom:4px;">${book.title}</div>
-          <div style="font-size:11px;color:#38bdf8;">${book.pages.length} صفحة تفاعلية • اضغط للحل</div>
+          <div style="font-weight:bold;color:#f8fafc;font-size:13px;">${item.title}</div>
+          <div style="font-size:11px;color:#c084fc;margin:3px 0;">${item.subtitle || ""}</div>
+          <div style="font-size:11px;color:#38bdf8;">${item.pages.length} صفحة • اضغط للحل جوه الصفحة</div>
         </div>
       `;
-      card.addEventListener("click", () => openInteractiveReader(book));
+      card.addEventListener("click", () => openInteractiveReader(item));
       shelf.appendChild(card);
     });
   }
