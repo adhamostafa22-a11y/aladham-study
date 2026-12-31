@@ -2001,9 +2001,11 @@ if (document.readyState === "loading") {
   filterOldCheats();
   setInterval(filterOldCheats, 1500);
 })();
-// === إضافة مربع كتابة إجابة للأسئلة المقالي + حفظ تلقائي ===
+// === إضافة مربع كتابة إجابة للأسئلة المقالي فقط (مع بقاء الاختياري كما هو) ===
 (function initEssayAnswerBoxes() {
   const ESSAY_STORAGE_KEY = "aladham_essay_answers_v1";
+  const ESSAY_REGEX =
+    /مقالي|اكتب\s*مقال|تحدث\s*عن|ناقش|اشرح|علل|بم\s*تفسر|ما\s*النتائج|دلل\s*على|ما\s*رأيك|أيد|قارن|وضح|فسر|استنتج|تاريخيا|تاريخياً|أثبت|لماذا|كيف|ما\s*العلاقة|حدد\s*أثر|اذكر\s*سبب/;
 
   function readAnswers() {
     try {
@@ -2020,29 +2022,26 @@ if (document.readyState === "loading") {
   }
 
   function injectEssayBoxes() {
-    // بنلقط عناصر الأسئلة في الصفحة
     const candidates = document.querySelectorAll("div, section, li, article");
     const saved = readAnswers();
 
     candidates.forEach((el, idx) => {
-      // نتجاهل العناصر اللي فيها مربع كتابة أصلاً أو العناصر الكبيرة جداً
       if (el.dataset.essayInjected) return;
       if (el.querySelector("textarea, .aladham-essay-box")) return;
       if (el.children.length > 8) return;
 
+      // تجاهل السؤال لو كان اختياري (فيه radio buttons أو اختيارات أ/ب)
+      if (el.querySelector('input[type="radio"]')) return;
       const text = (el.innerText || "").trim();
       if (text.length < 10 || text.length > 500) return;
+      if (/(?:^|\s)[أاإ]\s*[-.)]/.test(text) && /(?:^|\s)ب\s*[-.)]/.test(text)) return;
 
-      // شروط إن العنصر ده سؤال مقالي
-      const isEssay =
-        /مقالي|اكتب\s*مقال|تحدث\s*عن|ناقش|اشرح|علل|بم\s*تفسر|ما\s*النتائج|دلل\s*على/.test(text);
-      if (!isEssay) return;
+      // التأكد إن السؤال مقالي
+      if (!ESSAY_REGEX.test(text)) return;
 
-      // نتأكد إننا بنحقن في أصغر عنصر بيحتوي السؤال مش الأب الكبير
+      // نحقن المربع في أصغر عنصر يحتوي السؤال مش الأب الكبير
       const hasMatchingChild = Array.from(el.children).some((ch) =>
-        /مقالي|اكتب\s*مقال|تحدث\s*عن|ناقش|اشرح|علل|بم\s*تفسر|ما\s*النتائج|دلل\s*على/.test(
-          ch.innerText || ""
-        )
+        ESSAY_REGEX.test(ch.innerText || "")
       );
       if (hasMatchingChild) return;
 
@@ -2070,7 +2069,6 @@ if (document.readyState === "loading") {
       const counter = box.querySelector(".essay-words");
       const saveBtn = box.querySelector(".essay-save-btn");
 
-      // استرجاع الإجابة المحفوظة لو موجودة
       if (saved[qKey]) {
         textarea.value = saved[qKey];
         const w = saved[qKey].trim() ? saved[qKey].trim().split(/\s+/).length : 0;
@@ -2095,4 +2093,5 @@ if (document.readyState === "loading") {
   }
 
   setInterval(injectEssayBoxes, 1500);
+})();
 })();
