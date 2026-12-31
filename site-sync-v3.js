@@ -1544,7 +1544,7 @@ if (document.readyState === "loading") {
     const subject = detectSubject(firstPagesText, file.name);
     const periods = [];
     let currentPeriod = null;
-    const maxPages = Math.min(pdf.numPages, startPage + 45);
+    const maxPages = pdf.numPages;
 
     for (let p = startPage; p <= maxPages; p++) {
       const page = await pdf.getPage(p);
