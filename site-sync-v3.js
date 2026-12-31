@@ -1781,10 +1781,16 @@ if (document.readyState === "loading") {
 
   function injectUI() {
     const isAdmin = Boolean(window.aladhamSync?.isAdminAuthenticated?.());
-    const adminAnchor = document.getElementById("yt-admin-inline-card");
+     // ندور أولاً على لوحة تحكم التقييمات التانية عشان نحطها جنبها بالظبط
+    const evalControls = Array.from(document.querySelectorAll("div, section, form")).find((el) =>
+      /(تحكم.*تقييمات|إدارة التقييمات|إضافة تقييم)/.test(el.textContent || "") &&
+      el.textContent.length < 400
+    );
+    const adminAnchor = evalControls || document.getElementById("yt-admin-inline-card");
 
     if (isAdmin && adminAnchor && !document.getElementById("aladham-book-admin")) {
-      const box = document.createElement("div");
+    
+    const box = document.createElement("div");
       box.id = "aladham-book-admin";
       box.dir = "rtl";
       box.style.cssText =
