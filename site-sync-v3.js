@@ -1508,7 +1508,7 @@ if (document.readyState === "loading") {
       document.head.appendChild(s);
     });
   }
-  function splitIntoPeriods(fullText) {
+function splitIntoPeriods(fullText) {
     // توحيد الحروف العربية وتنظيف المسافات
     const normalized = fullText
       .replace(/[أإآ]/g, "ا")
