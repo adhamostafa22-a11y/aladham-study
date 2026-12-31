@@ -1510,10 +1510,10 @@ if (document.readyState === "loading") {
   }
 
   function splitIntoPeriods(fullText) {
-    const regex = /(?:الفترة|فترة)\s*(?:الأولى|الثانية|الثالثة|الرابعة|الخامسة|السادسة|السابعة|الثامنة|التاسعة|العاشرة|\d+)/g;
+  
     const matches = [...fullText.matchAll(regex)];
     if (matches.length === 0) return [];
-
+const regex = /(?:الفترة|فترة)\s*(?:الأولى|الثانية|الثالثة|الرابعة|الخامسة|السادسة|السابعة|الثامنة|التاسعة|العاشرة|\d+)/g;
     const periods = [];
     for (let i = 0; i < matches.length; i++) {
       const start = matches[i].index;
