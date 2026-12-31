@@ -1509,15 +1509,27 @@ if (document.readyState === "loading") {
     });
   }
   function splitIntoPeriods(fullText) {
-    // تنظيف المسافات الزيادة وتوحيد الألف والياء
+    // توحيد الحروف العربية وتنظيف المسافات
     const normalized = fullText
       .replace(/[أإآ]/g, "ا")
       .replace(/ة/g, "ه")
+      .replace(/ى/g, "ي")
       .replace(/\s+/g, " ");
 
-    const regex = /(?:الفتره|فتره)\s*(?:الاولي|الأولى|الاول|الثانيه|الثالثه|الرابعه|الخامسه|السادسه|السابعه|الثامنه|التاسعه|العاشره|\d+)/g;
-    const matches = [...normalized.matchAll(regex)];
-    if (matches.length === 0) return [];
+    // بنبحث عن "الفترة الأولى/الثانية/الثالثة..." سواء مكتوبة عادي أو بدون مسافات أو معكوسة (ةرتفلا)
+    const regex = /(?:الفتره|فتره|هر?تفلا)\s*(?:الاولي|الاول|الثانيه|الثاني|الثالثه|الثالث|الرابعه|الرابع|الخامسه|الخامس|السادسه|السابع|السابعه|الثامنه|التاسعه|العاشره|\d+)/g;
+    let matches = [...normalized.matchAll(regex)];
+
+    // خطة بديلة: لو الحروف مقطّعة بمسافات، نلقط كل كلمة "الفتره" لوحدها أو "التقييم الاسبوعي"
+    if (matches.length === 0) {
+      const looseRegex = /(?:ا\s*ل\s*ف\s*ت\s*ر\s*[هة]|ف\s*ت\s*ر\s*[هة]|الفتره|فتره)/g;
+      matches = [...normalized.matchAll(looseRegex)];
+    }
+
+    if (matches.length === 0) {
+      console.log("أول 500 حرف من نص الـ PDF للتشخيص:", fullText.slice(0, 500));
+      return [];
+    }
 
     const periods = [];
     for (let i = 0; i < matches.length; i++) {
@@ -1531,7 +1543,6 @@ if (document.readyState === "loading") {
     }
     return periods;
   }
-  
  function sanitizeAssessments(list) {
     if (!Array.isArray(list)) return [];
     return list
