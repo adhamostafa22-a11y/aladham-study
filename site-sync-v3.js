@@ -2100,4 +2100,26 @@ if (document.readyState === "loading") {
 
   setInterval(injectEssayBoxes, 1500);
 })();
+function sanitizeAssessments(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter(item => item && typeof item === "object")
+    .map((item, idx) => ({
+      ...item,
+      id: item.id || `eval_${Date.now()}_${idx}`,
+      title: item.title || `تقييم ${idx + 1}`,
+      questions: Array.isArray(item.questions) ? item.questions : []
+    }));
+}
+2. تغليف عملية الحفظ بـ try / catch
+أي سطر بيحفظ aladham_assessments_v2 في localStorage أو Supabase، خليه بالشكل ده:
 
+JavaScript
+try {
+  const safeData = sanitizeAssessments(generatedAssessments);
+  localStorage.setItem("aladham_assessments_v2", JSON.stringify(safeData));
+  // هنا كود الرفع لـ Supabase باستخدام safeData بدل generatedAssessments
+} catch (err) {
+  console.error("خطأ أثناء حفظ التقييمات:", err);
+  alert("حدث خطأ أثناء معالجة ملف الـ PDF. لم يتم حفظ بيانات تالفة.");
+}
