@@ -1490,196 +1490,140 @@ if (document.readyState === "loading") {
   injectYouTubeFormInsideAdmin();
 }
 })();
-// === إضافة أداة رفع وتقسيم ملفات التقييمات PDF تلقائياً (متوافقة 100% مع Schema لوحة الأدمن) ===
-(function initPdfEvalTool() {
-  if (!window.pdfjsLib) {
-    const s = document.createElement("script");
-    s.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
-    document.head.appendChild(s);
+// === أداة تقسيم الكتاب PDF: تجاهل المقدمة + كل 3 فترات في تقييم لوحده ===
+(function initThreePeriodsEvalTool() {
+  const ASSESSMENTS_KEY = "aladham_assessments_v2";
+
+  function loadPdfJs() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    return new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
+      s.onload = () => {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+          "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+        resolve(window.pdfjsLib);
+      };
+      s.onerror = reject;
+      document.head.appendChild(s);
+    });
   }
 
-  function injectUI() {
-    if (document.getElementById("pdfEvalBox")) return;
+  function splitIntoPeriods(fullText) {
+    const regex = /(?:الفترة|فترة)\s*(?:الأولى|الثانية|الثالثة|الرابعة|الخامسة|السادسة|السابعة|الثامنة|التاسعة|العاشرة|\d+)/g;
+    const matches = [...fullText.matchAll(regex)];
+    if (matches.length === 0) return [];
 
-    const targetBtn = Array.from(document.querySelectorAll("button"))
-      .find((b) => b.textContent.includes("جلب وحفظ الفيديوهات"));
+    const periods = [];
+    for (let i = 0; i < matches.length; i++) {
+      const start = matches[i].index;
+      const end = i + 1 < matches.length ? matches[i + 1].index : fullText.length;
+      const title = matches[i][0].trim();
+      const body = fullText.slice(start, end).trim();
+      if (body.length > 20) {
+        periods.push({ title, body });
+      }
+    }
+    return periods;
+  }
 
-    if (!targetBtn) return;
+  function saveAssessments(newItems) {
+    let existing = [];
+    try {
+      existing = JSON.parse(localStorage.getItem(ASSESSMENTS_KEY) || "[]");
+      if (!Array.isArray(existing)) existing = [];
+    } catch {
+      existing = [];
+    }
+    const merged = [...existing, ...newItems];
+    localStorage.setItem(ASSESSMENTS_KEY, JSON.stringify(merged));
+    window.dispatchEvent(new Event("storage"));
+  }
+
+  function injectTool() {
+    if (document.getElementById("aladham-3periods-tool")) return;
+    const anchor = document.getElementById("yt-admin-inline-card") || document.querySelector("main") || document.body;
+    if (!anchor) return;
 
     const box = document.createElement("div");
-    box.id = "pdfEvalBox";
-    box.style.cssText = "margin-top: 20px; padding: 14px; border: 1px dashed #3b82f6; border-radius: 10px; background: rgba(59,130,246,0.06); text-align: right;";
+    box.id = "aladham-3periods-tool";
+    box.dir = "rtl";
+    box.style.cssText =
+      "margin:16px auto;max-width:960px;padding:16px;border:1px solid #a855f7;border-radius:14px;background:#0f172a;color:#f8fafc;font-family:inherit;";
     box.innerHTML = `
-      <label style="display:block; margin-bottom:8px; font-weight:bold; color:#e5e7eb;">
-        📄 رفع ملف تقييمات PDF (تقييم واحد أو كتاب كامل)
-      </label>
-      <input type="file" id="pdfEvalInput" accept=".pdf" style="display:block; margin-bottom:10px; color:#fff;" />
-      <button type="button" id="btnParsePdf" style="width:100%; padding:10px 16px; background:#2563eb; color:#fff; border:none; border-radius:8px; cursor:pointer; font-weight:bold;">
-        تقسيم وحفظ التقييمات في الموقع و Supabase
-      </button>
-      <p id="pdfStatus" style="margin-top:8px; font-size:13px; color:#93c5fd;"></p>
+      <h4 style="margin:0 0 10px;font-size:15px;font-weight:bold;color:#c084fc;">📝 مولد التقييمات من الكتاب PDF (كل 3 فترات في تقييم)</h4>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+        <input id="p3-pdf-file" type="file" accept="application/pdf" style="font-size:12px;color:#e2e8f0;" />
+        <label style="font-size:12px;">
+          ابدأ من صفحة (لتخطي المقدمة):
+          <input id="p3-start-page" type="number" min="1" value="1" style="width:60px;padding:4px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#fff;" />
+        </label>
+        <input id="p3-book-title" type="text" placeholder="اسم الكتاب (اختياري)" style="padding:5px 10px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#fff;font-size:12px;" />
+        <button id="p3-run-btn" type="button" style="background:#9333ea;color:#fff;border:none;border-radius:8px;padding:7px 14px;font-size:12px;font-weight:bold;cursor:pointer;">تقسيم وإنشاء التقييمات</button>
+      </div>
+      <div id="p3-status" style="margin-top:10px;font-size:12px;color:#94a3b8;"></div>
     `;
 
-    targetBtn.parentElement.appendChild(box);
+    if (anchor.id === "yt-admin-inline-card") {
+      anchor.insertAdjacentElement("afterend", box);
+    } else {
+      anchor.appendChild(box);
+    }
 
-    const btn = document.getElementById("btnParsePdf");
-    const input = document.getElementById("pdfEvalInput");
-    const status = document.getElementById("pdfStatus");
+    document.getElementById("p3-run-btn").addEventListener("click", async () => {
+      const fileInput = document.getElementById("p3-pdf-file");
+      const startPage = Math.max(1, Number(document.getElementById("p3-start-page").value) || 1);
+      const bookTitle = (document.getElementById("p3-book-title").value || "").trim() || "تقييم الكتاب";
+      const status = document.getElementById("p3-status");
 
-    btn.addEventListener("click", async () => {
-      const file = input.files?.[0];
-      if (!file) {
-        status.textContent = "⚠️ اختار ملف PDF الأول!";
+      if (!fileInput.files || !fileInput.files[0]) {
+        status.textContent = "⚠️ اختار ملف PDF الأول.";
         return;
       }
-      if (!window.pdfjsLib) {
-        status.textContent = "⏳ المكتبة لسه بتحمّل، استنى ثانيتين وجرب تاني.";
-        return;
-      }
 
+      status.textContent = "⏳ جاري قراءة الكتاب وتخطي المقدمة...";
+      try {
+        const pdfjsLib = await loadPdfJs();
+        const arrayBuf = await fileInput.files[0].arrayBuffer();
+        const pdf = await pdfjsLib.getDocument({ data: arrayBuf }).promise;
 
-try {
-        status.style.color = "#93c5fd";
-        status.textContent = "⏳ جاري قراءة الملف وتقسيم كل 3 فترات في تقييم مستقل...";
-        const arrayBuffer = await file.arrayBuffer();
-        const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-
-        // 1) قراءة كل صفحة لوحدها وتنظيف المسافات
-        const pages = [];
-        for (let i = 1; i <= pdf.numPages; i++) {
-          const page = await pdf.getPage(i);
+        let fullText = "";
+        for (let p = startPage; p <= pdf.numPages; p++) {
+          const page = await pdf.getPage(p);
           const content = await page.getTextContent();
-          const pageText = content.items.map((item) => item.str).join(" ").replace(/\s+/g, " ").trim();
-          if (pageText.length > 30) {
-            pages.push({ pageNum: i, text: pageText });
-          }
+          const pageText = content.items.map((it) => it.str).join(" ");
+          fullText += "\n" + pageText;
         }
 
-       
-// فلترة ذكية: تجاهل الغلاف والمقدمة والفهرس وأي صفحة مفيهاش أسئلة أو اختيارات
-     const firstQuestionPageIdx = pages.findIndex((p) => {
-       const t = p.text;
-       const hasQuestionWord = /(?:س\s*\d+|اختر|السؤال|الأسئلة|اجب|أجب|علل|بم\s*تفسر|ما\s*النتائج|تخير)/.test(t);
-       const hasOptions = /(?:^|\s)[أاإ]\s*[-.)]/.test(t) && /(?:^|\s)ب\s*[-.)]/.test(t);
-       return hasQuestionWord || hasOptions;
-     });
+        const periods = splitIntoPeriods(fullText);
+        if (periods.length === 0) {
+          status.textContent = "⚠️ ملقيتش كلمة (الفترة / فترة) في الصفحات دي. اتأكد من رقم صفحة البداية.";
+          return;
+        }
 
-     const startIdx = firstQuestionPageIdx >= 0 ? firstQuestionPageIdx : 0;
-     const contentPages = pages.slice(startIdx).filter((p) => {
-       const t = p.text;
-       return !/الفهرس|محتويات\s*الكتاب|تقديم\s*الكتاب/.test(t) || /(?:^|\s)[أاإ]\s*[-.)]/.test(t);
-     });
-        // 2) تجميع كل صفحة كفترة، أو كل 3 فترات في تقييم مستقل
-        // (كل 3 فترات = تقييم واحد مستقل)
-        const periodNames = ["الفترة الأولى", "الفترة الثانية", "الفترة الثالثة"];
-        const periodsPerEval = 3;
-        const newItems = [];
-        const key = "aladham_assessments_v2";
-        const existing = JSON.parse(localStorage.getItem(key) || "[]");
+        const created = [];
         const now = Date.now();
-
-        // دالة استخراج الأسئلة والاختيارات بدون قطع الكلمات
-        function parseQuestions(blockText, labelPrefix) {
-          const qSplits = blockText
-            .split(/(?=(?:س\s*\d+\s*[:\-]|(?:\b\d+\s*[-.)]\s)))/g)
-            .map((q) => q.trim())
-            .filter((q) => q.length > 15);
-
-          const questions = [];
-
-          for (const qBlock of qSplits) {
-            // تقسيم الاختيارات بناءً على علامة (أ- / ب- / ج- / د-) وليس الحروف داخل الكلمات!
-            const optMatchA = qBlock.match(/(?:^|\s)[أاإ]\s*[-.)]\s*([\s\S]*?)(?=(?:\s+ب\s*[-.)])|$)/);
-            const optMatchB = qBlock.match(/(?:^|\s)ب\s*[-.)]\s*([\s\S]*?)(?=(?:\s+ج\s*[-.)])|$)/);
-            const optMatchC = qBlock.match(/(?:^|\s)ج\s*[-.)]\s*([\s\S]*?)(?=(?:\s+د\s*[-.)])|$)/);
-            const optMatchD = qBlock.match(/(?:^|\s)د\s*[-.)]\s*([\s\S]*?)$/);
-
-            if (optMatchA && optMatchB) {
-              const titleOnly = qBlock.split(/(?:^|\s)[أاإ]\s*[-.)]/)[0].trim().slice(0, 400);
-              questions.push({
-                title: `${labelPrefix} ${titleOnly || qBlock.slice(0, 200)}`,
-                correct: "A",
-                options: [
-                  { val: "A", text: optMatchA[1].trim().slice(0, 180) || "—" },
-                  { val: "B", text: optMatchB[1].trim().slice(0, 180) || "—" },
-                  { val: "C", text: optMatchC ? optMatchC[1].trim().slice(0, 180) : "لا يوجد" },
-                  { val: "D", text: optMatchD ? optMatchD[1].trim().slice(0, 180) : "لا يوجد" }
-                ],
-                explanation: ""
-              });
-            }
-          }
-
-          if (questions.length === 0) {
-            questions.push({
-              title: `${labelPrefix} ${blockText.slice(0, 1000)}`,
-              correct: "A",
-              options: [
-                { val: "A", text: "تمت مراجعة الفترة" },
-                { val: "B", text: "يحتاج مراجعة" },
-                { val: "C", text: "غير مكتمل" },
-                { val: "D", text: "تأجيل" }
-              ],
-              explanation: ""
-            });
-          }
-
-          return questions;
+        for (let i = 0; i < periods.length; i += 3) {
+          const group = periods.slice(i, i + 3);
+          const evalIndex = Math.floor(i / 3) + 1;
+          created.push({
+            id: `eval_${now}_${evalIndex}`,
+            title: `${bookTitle} - تقييم ${evalIndex} (${group.map((g) => g.title).join(" + ")})`,
+            content: group.map((g) => g.body).join("\n\n---\n\n"),
+            periodsCount: group.length,
+            createdAt: new Date().toISOString(),
+          });
         }
 
-// توزيع الصفحات بالظبط على 12 تقييم (كل تقييم = 3 فترات)
-     const totalEvals = 12;
-     const pagesPerEval = Math.ceil(contentPages.length / totalEvals);
-
-     for (let evalNum = 1; evalNum <= totalEvals; evalNum++) {
-       const evalStart = (evalNum - 1) * pagesPerEval;
-       const evalPages = contentPages.slice(evalStart, evalStart + pagesPerEval);
-       if (evalPages.length === 0) break;
-
-       // تقسيم صفحات التقييم الواحد إلى 3 فترات متساوية بالظبط
-       const pagesPerPeriod = Math.ceil(evalPages.length / 3);
-       let evalQuestions = [];
-
-       for (let pIdx = 0; pIdx < 3; pIdx++) {
-         const pStart = pIdx * pagesPerPeriod;
-         const pPages = evalPages.slice(pStart, pStart + pagesPerPeriod);
-         if (pPages.length === 0) continue;
-
-         const combinedPeriodText = pPages.map((pg) => pg.text).join("\n\n");
-         const pName = periodNames[pIdx] || `الفترة ${pIdx + 1}`;
-         const labelPrefix = `[تقييم ${evalNum} — ${pName}]`;
-         const parsed = parseQuestions(combinedPeriodText, labelPrefix);
-         evalQuestions = evalQuestions.concat(parsed);
-       }
-
-       newItems.push({
-         id: `ass-${now + evalNum}`,
-         grade: "grade2",
-         scope: "common",
-         title: `تقييم ${evalNum} — التاريخ الوطني (الفترات 1-3)`,
-         track: "track_eng",
-         category: "m2",
-         createdAt: now + evalNum,
-         questions: evalQuestions,
-         subjectKey: "history",
-         subjectName: "التاريخ الوطني",
-         lessonNumber: evalNum
-       });
-     }
-
-        const updated = [...newItems, ...(Array.isArray(existing) ? existing : [])];
-        localStorage.setItem(key, JSON.stringify(updated));
-
-        status.style.color = "#4ade80";
-        status.textContent = `✅ تم تقسيم ${contentPages.length} صفحة إلى ${newItems.length} تقييم مستقل بنجاح!`;
-} catch (err) {
-        status.style.color = "#f87171";
-        status.textContent = "❌ خطأ: " + (err.message || err);
+        saveAssessments(created);
+        status.textContent = `✅ تم استخراج ${periods.length} فترة وإنشاء ${created.length} تقييم بنجاح (كل 3 فترات في تقييم)!`;
+      } catch (err) {
+        status.textContent = "❌ حصل خطأ أثناء قراءة الملف: " + (err.message || err);
       }
     });
   }
 
-  setInterval(injectUI, 1500);
+  setInterval(injectTool, 2000);
 })();
 // === إضافة أداة عرض ومسح سجل الإشعارات (مربوطة تلقائياً بـ Supabase) ===
 (function initNotificationsHistoryTool() {
