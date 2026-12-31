@@ -2019,3 +2019,38 @@ try {
 
   setInterval(injectDirectPdfBar, 2000);
 })();
+// === منع رجوع سجل الغش الممسوح بعد Refresh ===
+(function initCheatClearGuard() {
+  const CHEAT_KEY = "aladham_cheating_v2";
+  const CLEAR_TS_KEY = "aladham_cheating_cleared_at_v1";
+
+  function filterOldCheats() {
+    const clearedAt = Number(localStorage.getItem(CLEAR_TS_KEY) || "0");
+    if (!clearedAt) return;
+    try {
+      const list = JSON.parse(localStorage.getItem(CHEAT_KEY) || "[]");
+      if (!Array.isArray(list)) return;
+      const fresh = list.filter((item) => {
+        const t = new Date(item.created_at || item.time || item.timestamp || 0).getTime();
+        return !t || t > clearedAt;
+      });
+      if (fresh.length !== list.length) {
+        localStorage.setItem(CHEAT_KEY, JSON.stringify(fresh));
+      }
+    } catch {}
+  }
+
+  // لما تدوس أي زرار فيه "مسح السجل" أو "حذف الكل" نسجل وقت المسح
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    const txt = (btn.innerText || "").trim();
+    if (txt.includes("مسح السجل") || txt.includes("مسح سجل الغش") || txt.includes("حذف السجل")) {
+      localStorage.setItem(CLEAR_TS_KEY, String(Date.now()));
+    }
+  });
+
+  // نشغّله أول ما الصفحة تحمل وكل ثانية احتياطي
+  filterOldCheats();
+  setInterval(filterOldCheats, 1500);
+})();
