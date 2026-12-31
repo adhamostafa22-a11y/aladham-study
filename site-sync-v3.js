@@ -1833,10 +1833,14 @@ if (document.readyState === "loading") {
     renderBooksShelf();
   }
 
+
   function renderBooksShelf() {
     const items = JSON.parse(localStorage.getItem(BOOK_KEY) || "[]");
     let shelf = document.getElementById("aladham-books-shelf");
-    if (items.length === 0) {
+
+    // يظهر فقط لما نكون في صفحة الاختبارات / التقييمات
+    const isTestsPage = /التقييمات والاختبارات/.test(document.body.innerText || "");
+    if (items.length === 0 || !isTestsPage) {
       if (shelf) shelf.remove();
       return;
     }
@@ -1849,13 +1853,11 @@ if (document.readyState === "loading") {
         "margin:16px auto;max-width:1050px;padding:16px;display:flex;flex-wrap:wrap;gap:14px;justify-content:center;";
 
       const headings = Array.from(document.querySelectorAll("h1,h2,h3,h4,div"));
-      const evalSection = headings.find((el) =>
-        /التقييمات والاختبارات/.test(el.textContent || "") && el.textContent.length < 60
+      const evalSection = headings.find(
+        (el) => /التقييمات والاختبارات/.test(el.textContent || "") && el.textContent.length < 60
       );
       if (evalSection && evalSection.parentElement) {
         evalSection.parentElement.insertBefore(shelf, evalSection.nextSibling);
-      } else {
-        document.body.insertBefore(shelf, document.body.firstChild);
       }
     }
 
@@ -1877,7 +1879,6 @@ if (document.readyState === "loading") {
       shelf.appendChild(card);
     });
   }
-
   setInterval(injectUI, 2500);
 })();
 // === إضافة أداة عرض ومسح سجل الإشعارات (مربوطة تلقائياً بـ Supabase) ===
